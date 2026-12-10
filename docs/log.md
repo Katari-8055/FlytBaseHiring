@@ -178,3 +178,11 @@
 - **Failed, then fixed:** chat tab on a phone opened folded; a removed drone vanished from the panel instead of reading
   Unavailable; a busy phone page showed as disconnected for 6 s.
 - **Seen, left as is:** during a video freeze the label once went from Stale back to Delayed (a late frame arrived). It was never Live.
+
+## 2026-12-11 Stage 2: bug flags
+
+- **What:** 16 switchable bugs, `docs/bugs.md` rewritten. The flags now reach the browser through the compiled bundle.
+- **Why:** the first version put the list in `window.__config`, which the rules forbid.
+- **Tested:** unit tests per rule; a browser probe that notes one visible fact per bug, run with no flag and with each of the 16.
+  Healthy: all 16 facts correct. Each flag changed its own fact.
+- **Side effects seen:** `pin_twice` also doubles areas (as specified); `video_mismatch` makes the freeze invisible on the stuck player.

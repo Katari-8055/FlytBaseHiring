@@ -1,111 +1,49 @@
 # Switchable bugs
 
-**Private. The testing system, and anything that builds it, must never read this file.**
+**Private. The testing system in `tester/` never reads this file.** (Only `tester/run-matrix.mjs` reads the flag names,
+to switch the product; it passes nothing to the tester.)
 
 ## How to switch them on
 
-`BUGS` is a comma list. Empty (the default) means none.
+`BUGS` is a comma list. Empty (the default) means none. Only backend and frontend need to be recreated.
 
 ```bash
-BUGS=double_join docker compose up --build -d      # Git Bash
-$env:BUGS='double_join'; docker compose up --build -d   # PowerShell
-$env:BUGS=''; docker compose up -d                  # PowerShell: back to normal
+BUGS=double_join docker compose -f docker-compose.yml up -d backend frontend          # Git Bash
+$env:BUGS='double_join'; docker compose -f docker-compose.yml up -d backend frontend  # PowerShell
+$env:BUGS=''; docker compose -f docker-compose.yml up -d backend frontend             # PowerShell: back to normal
 ```
 
-Without Docker: set `BUGS` for the backend and `VITE_BUGS` (or `bugs: '...'` in `frontend/public/config.js`) for the frontend.
 Reload the browser after switching. Restarting the backend clears all incidents.
+No route, page, log line, DOM attribute or window variable lists the flags. The backend reads the `BUGS` variable; the
+frontend image writes it into its compiled JavaScript when the container starts (Vite dev mode reads `VITE_BUGS`).
 
-**The tester must not fetch** `/config.js` or `/src/...`, or read `window.__config`: the browser needs the
-list to behave wrongly, so those files contain it. Nothing on screen, in the API or in logs shows it.
+## The 16 bugs
 
-## double_join (level 1)
+Level 1: one user. Level 2: the screen does not match the data. Level 3: several users, time or failures.
 
-- **Expected:** Join shows "Joining…" and is disabled; two quick clicks add one person.
-- **Bug:** Join stays enabled and the join takes 1 s; the server skips every duplicate check.
-- **Signature:** double-click Join → the same name twice in the participant list.
-- **Where:** `join` in `frontend/src/incident/incident.store.ts`; `join` in `backend/src/incidents/store.ts`.
-  Two places because the browser and the server each stop duplicates.
-- **Side effect:** with this on, leaving and rejoining also creates a new person.
+| # | Flag | Level | Requirement | Expected | What the bug does | How a user sees it | Code |
+|---|---|---|---|---|---|---|---|
+| 1 | `double_join` | 1 | FR-1.3 | One person per join; button disabled while joining | Join stays clickable for 1 s and the server skips its duplicate checks | Double-click Join: the same name twice | `join` in `incident.store.ts` and in `store.ts` (browser and server each guard this) |
+| 2 | `early_success` | 1 | FR-4.2, FR-4.3 | "Sending…" until the server confirms; "failed" if refused | A pin, area or message is shown as saved at once; the refusal is thrown away | Break the connection and send: it looks sent, nobody receives it | `post` in `incident.store.ts` |
+| 3 | `wrong_drone_data` | 2 | FR-3.2 | Every value belongs to the selected drone | After switching, heading is new but the data is the previous drone's | Heading "Drone 2" with "Dock 1" and Drone 1's position | `TelemetryPanel.tsx` |
+| 4 | `video_mismatch` | 2 | FR-3.2 | The picture changes with the selection | The player is never restarted | Title says Drone 3, picture is the first drone's | `VideoTile.tsx` |
+| 5 | `frozen_live` | 2 | 8.1 | A stuck picture is Delayed, Stale or Disconnected | Stays Live once a picture has appeared | Freeze video in the control panel: still "Live" | `videoFreshness` in `freshness.ts` |
+| 6 | `stale_looks_live` | 2 | 8.1 | Silent drones and people age through the states | The age of the data is ignored | Drop one drone's telemetry: stays Live with a normal marker | `liveness` in `freshness.ts` |
+| 7 | `pin_twice` | 3 | FR-4.3 | Everyone sees a pin or area once | Everyone except the author adds it a second time | Author sees 1, others see 2 | `addShared` in `incident.store.ts` |
+| 8 | `reconnect_dupes` | 3 | 8.3 | After reconnect the chat is as before plus what was missed | The replayed chat is appended to the old one | Kick sockets: old messages listed twice | snapshot branch of `receive` |
+| 9 | `history_order` | 3 | 8.5 | The record is in `seq` order | Chat messages are moved to the end | Messages appear after "ended the incident" | `timeline` in `review.ts` |
+| 10 | `dm_leak` | 3 | FR-4.2 | A private message reaches only the chosen people | One other person is sent it live | With three people, the third sees it (gone after refresh) | `onEvent` in `app.ts` |
+| 11 | `ended_still_open` | 3 | FR-1.5, 8.4 | After the end: link, reading and posting are refused | They keep working | The invite link still opens the join form; a post is accepted | `viewer`, `checkSubscribe`, `invited`, `openFor` in `store.ts` (and `closePrivate` in `app.ts`) |
+| 12 | `record_editable` | 3 | FR-5.3, 8.5 | Any edit of the record is refused (405) | A `DELETE` of one entry succeeds | Visible to an API caller: the entry is gone from the record | `router.ts` |
+| 13 | `history_missing` | 3 | FR-5.2 | The record has every action | Pins are left out of the record | Pin something, end, open the record: no pin | `eventsFor` and `snapshot` in `store.ts` |
+| 14 | `old_area_current` | 3 | 6.2 | A replaced area is marked "replaced" | It still looks current | Two current boundaries on the map | `areaStatus` in `incident.store.ts` |
+| 15 | `ghost_presence` | 3 | FR-1.4 | A dropped person shows disconnected | The drop is never noticed | Close their tab: still "connected" | `setPresence` in `store.ts` |
+| 16 | `non_owner_end` | 3 | FR-1.5 | Only the owner can end | Anyone may join with the role "owner" without the owner key | A guest picks "Incident owner" and gets the End button | `join` in `store.ts` |
 
-## early_success (level 1)
+Seven of the bugs are found only by watching several users or time pass (7, 8, 10, 14, 15, and 11 and 13 after the end).
 
-- **Expected:** a message says "sending…" and a pin form "Saving…" until the server answers; a refusal says "failed" / "Not saved".
-- **Bug:** the message is listed as "sent" and the pin appears on the map at once; errors are thrown away.
-- **Signature:** block or stop the backend, send a message or save a pin → it looks saved. Others never get it, and it is gone after a refresh.
-- **Where:** `post` and its helper `showAsSaved` in `frontend/src/incident/incident.store.ts`.
+## Notes
 
-## wrong_drone_data (level 2)
-
-- **Expected:** after selecting another drone, every value in the panel belongs to that drone.
-- **Bug:** heading and ID change; dock, position, numbers, freshness and "All telemetry" stay with the drone selected before.
-- **Signature:** select Drone 2 → heading "Drone 2" but dock "Dock 1", position not matching Drone 2's map marker.
-- **Where:** `frontend/src/components/TelemetryPanel.tsx`.
-
-## video_mismatch (level 2)
-
-- **Expected:** selecting a drone starts that drone's stream.
-- **Bug:** the label changes, the player is never restarted, so the first drone's picture keeps playing.
-- **Signature:** the title says Drone 2, the picture is Drone 1's clip; no new `/drone-2/whep` request.
-- **Where:** `VideoTile` in `frontend/src/components/VideoTile.tsx`.
-
-## frozen_live (level 2)
-
-- **Expected:** a stopped picture reads "frozen" or "reconnecting", with a "Not live" cover.
-- **Bug:** after the first frame, the badge stays "live" and no cover appears.
-- **Signature:** control panel → freeze video: no new frames (the picture sticks or goes black) but it says "live".
-- **Where:** `videoStatus` in `frontend/src/incident/freshness.ts`.
-
-## stale_looks_live (level 2)
-
-- **Expected:** a silent drone turns STALE after 3 s and LOST after 10 s, in the list, panel and map.
-- **Bug:** the age of the data is ignored once something has arrived.
-- **Signature:** drop one drone's telemetry → it stays LIVE with a normal marker, while "updated N s ago" keeps growing.
-  The incident history (written by the backend) still records STALE and LOST.
-- **Where:** `freshnessOf` in `frontend/src/incident/freshness.ts`.
-
-## pin_twice (level 3)
-
-- **Expected:** a new pin is listed once for everyone.
-- **Bug:** everyone except the author adds an arriving pin a second time.
-- **Signature:** the author sees 1 pin row, others see 2 with the same note (the two map markers sit on top of each other).
-  A refresh shows 1 again.
-- **Where:** `applyEvent` in `frontend/src/incident/incident.store.ts`.
-
-## reconnect_dupes (level 3)
-
-- **Expected:** after a reconnect the chat is exactly as before, plus what was missed.
-- **Bug:** the snapshot replayed on reconnect is appended to the old messages instead of replacing them.
-- **Signature:** control panel → kick sockets: old messages are listed twice (same `data-message-id`); once more per further kick.
-- **Where:** snapshot branch of `receive` in `frontend/src/incident/incident.store.ts`.
-
-## history_order (level 3)
-
-- **Expected:** the review lists events in seq order.
-- **Bug:** chat messages are moved after everything else.
-- **Signature:** open Review: messages appear below "ended the incident"; `data-event-seq` goes backwards.
-  Needs at least one message. The API still answers in the right order.
-- **Where:** `timeline` in `frontend/src/incident/review.ts`.
-
-## dm_leak (level 3)
-
-- **Expected:** a private message reaches only the sender and the chosen people.
-- **Bug:** the first present person who was not addressed is sent it too, live only.
-- **Signature:** with three people, Asha writes only to Bo; Cy's chat shows it, marked private to Bo. Gone after Cy refreshes.
-  With only two people nothing happens.
-- **Where:** `onEvent` in `backend/src/app.ts`.
-
-## ended_mutation (level 3)
-
-- **Expected:** after the end, pins and messages are refused ("this incident has ended").
-- **Bug:** they are accepted and added to the record.
-- **Signature:** the screens hide the buttons at the end, so a user hits this when their live connection is down:
-  refuse sockets and kick, end the incident from another browser, then send. Healthy says "failed"; with the bug the
-  record has an entry after "ended the incident". A plain API call shows it too.
-- **Where:** `openForPosts` in `backend/src/incidents/store.ts`.
-
-## history_missing (level 3)
-
-- **Expected:** the record of an ended incident includes every pin.
-- **Bug:** pin events are blanked out of the history once the incident has ended.
-- **Signature:** place a pin, end, open Review: no "pinned …" line. The pin itself was shown and saved.
-- **Where:** `eventsAfter` in `backend/src/incidents/store.ts`.
+- `double_join` also means leaving and rejoining creates a new person.
+- `dm_leak` needs three people; `history_order` needs at least one message; `history_missing` needs a pin.
+- `early_success` needs a refused or failed send to be noticed.

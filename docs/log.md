@@ -94,3 +94,18 @@
 - People's locations are still not built.
 - Events are never trimmed; a very flaky drone would add many history entries.
 - `docs/manual-tests.md` lists the manual checks for 1A to 1D.
+
+## Part 2, group L1: switchable bugs
+
+**Built**
+- `BUGS` env var, a `bug(name)` helper in backend and frontend, passed through docker compose.
+- Two level 1 bugs. Details are in `docs/bugs.md` (private from the tester).
+
+**Checked**
+- `npm run typecheck` and `npm test`: pass (116 tests).
+- Docker stack, headless Chrome, with no flag and with each flag alone: each bug appears only with its own flag.
+- No flags: the 17 pins-and-chat browser checks pass.
+- nginx image: `BUGS` is written into `config.js`.
+
+**Open**
+- A client that fetches the frontend's own files can read the active flags. Unavoidable for bugs that run in the browser.

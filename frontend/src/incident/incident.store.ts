@@ -12,6 +12,7 @@ import type {
   PinCategory,
 } from '@cockpit/protocol';
 import { ApiError, apiFetch } from '../api/client';
+import { bug } from '../bugs';
 import { incidentUiConfig } from './config';
 import { getClientId, loadSession, newId, saveSession, type IncidentSession } from './session';
 
@@ -95,13 +96,38 @@ const empty = {
   seenIds: new Set<string>(),
 };
 
-const post = <T>(path: string, body: unknown, key?: string) =>
-  apiFetch<T>(`/api/incidents${path}`, {
+const post = <T>(path: string, body: unknown, key?: string): Promise<T> => {
+  const request = apiFetch<T>(`/api/incidents${path}`, {
     method: 'POST',
     body,
     headers: key ? { [PARTICIPANT_KEY_HEADER]: key } : undefined,
     timeoutMs: incidentUiConfig.requestTimeoutMs,
   });
+  // BUG early_success: a pin or message is shown as saved without waiting; a refusal is thrown away.
+  if (bug('early_success') && /\/(pins|messages)$/.test(path)) {
+    request.catch(() => undefined);
+    showAsSaved(body as Record<string, any>);
+    return Promise.resolve({} as T);
+  }
+  return request;
+};
+
+/** Only used by BUG early_success: put the unconfirmed item where confirmed ones live. */
+function showAsSaved(sent: Record<string, any>): void {
+  const { session, participants, pins, messages, outbox } = useIncidentStore.getState();
+  const me = participants.find((p) => p.id === session?.participantId);
+  const author = { id: me?.id ?? '', name: me?.name ?? '' };
+  const at = new Date().toISOString();
+  const droneId = sent.droneId ?? null;
+  if ('text' in sent) {
+    const message = { id: sent.id, from: author.id, fromName: author.name, to: sent.to, text: sent.text, droneId, at };
+    useIncidentStore.setState({ messages: upsert(messages, message), outbox: outbox.filter((o) => o.id !== sent.id) });
+  } else {
+    const { id, lat, lon, note, category = null } = sent;
+    const pin = { id, lat, lon, note, category, droneId, createdBy: author.id, createdByName: author.name, createdAt: at };
+    useIncidentStore.setState({ pins: upsert(pins, pin) });
+  }
+}
 
 /**
  * Idempotency keys of unfinished attempts. Pressing the button again after a failure
@@ -339,7 +365,15 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
         attempts.delete(signature);
       }),
 
-    join: (incidentId, name) => run('join', () => enter(incidentId, name)),
+    join: (incidentId, name) => {
+      // BUG double_join: a slow join that never marks itself pending, so Join stays clickable.
+      if (bug('double_join')) {
+        return new Promise((done) => setTimeout(done, 1000))
+          .then(() => enter(incidentId, name))
+          .catch((e) => set({ error: errorText(e) }));
+      }
+      return run('join', () => enter(incidentId, name));
+    },
 
     leave: () =>
       run('leave', async () => {

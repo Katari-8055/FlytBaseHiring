@@ -18,6 +18,7 @@ import type {
   JoinIncidentResponse,
   Participant,
 } from '@cockpit/protocol';
+import { bug } from '../bugs.js';
 import type { DroneReading } from './watcher.js';
 import { incidentConfig } from './config.js';
 import { canReadMessage, eventFor } from './visibility.js';
@@ -234,8 +235,10 @@ export class IncidentStore {
   join(incidentId: string, body: Partial<JoinIncidentRequest>): JoinIncidentResponse {
     const r = this.activeRecord(incidentId);
     const name = text(body.name, 'name', incidentConfig.maxNameLength);
-    const clientId = text(body.clientId, 'clientId', incidentConfig.maxTokenLength);
-    const requestKey = text(body.idempotencyKey, 'idempotencyKey', incidentConfig.maxTokenLength);
+    let clientId = text(body.clientId, 'clientId', incidentConfig.maxTokenLength);
+    let requestKey = text(body.idempotencyKey, 'idempotencyKey', incidentConfig.maxTokenLength);
+    // BUG double_join: every request looks like a new person, so no duplicate check can match.
+    if (bug('double_join')) clientId = requestKey = randomUUID();
 
     // A retried request: same participant, same key.
     const repeatedId = r.joinRequests.get(requestKey);

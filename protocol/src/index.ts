@@ -399,3 +399,6 @@ export function parseParticipantTopic(t: string): { orgId: string; incidentId: s
   if (parts.length !== 5 || parts[1] !== 'incident' || parts[3] !== 'participant') return null;
   return { orgId: parts[0], incidentId: parts[2], participantId: parts[4] };
 }
+
+/** Switchable test defects (BUGS="a,b"). None are on by default. */
+export type BugName = 'double_join' | 'early_success';

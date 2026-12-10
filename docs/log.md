@@ -160,3 +160,9 @@
 **Environment**
 - With the internet down, `npm ci` inside Docker crashed ("Exit handler never called") yet left an image without its
   tools. Backend and simulator run with Node on the host until images can be rebuilt.
+
+## 2026-12-11 Stage G: gap analysis
+
+- Added `docs/requirements.md`. Checked the running app against it: `docs/gap-analysis.md` (6 done, 13 partial, 6 missing requirements).
+- Moved assumptions that conflict with the requirements into their own list in `docs/assumptions.md`.
+- No code changed.

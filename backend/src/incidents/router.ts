@@ -16,7 +16,18 @@ export function incidentRouter(store: IncidentStore): Router {
 
   r.get('/', handle(() => ({ incidents: store.list() })));
   r.post('/', handle((req) => ({ incident: store.create(req.body ?? {}) })));
-  r.get('/:id', handle((req) => store.snapshot(req.params.id)));
+  r.get(
+    '/:id',
+    handle((req) => store.snapshot(req.params.id, store.viewerFor(req.params.id, req.get(PARTICIPANT_KEY_HEADER)))),
+  );
+  r.post(
+    '/:id/pins',
+    handle((req) => ({ pin: store.addPin(req.params.id, req.body ?? {}, req.get(PARTICIPANT_KEY_HEADER)) })),
+  );
+  r.post(
+    '/:id/messages',
+    handle((req) => ({ message: store.sendMessage(req.params.id, req.body ?? {}, req.get(PARTICIPANT_KEY_HEADER)) })),
+  );
   r.post('/:id/join', handle((req) => store.join(req.params.id, req.body ?? {})));
   r.post(
     '/:id/leave',

@@ -242,6 +242,59 @@ export interface Participant {
   leftAt: string | null;
 }
 
+export const INCIDENT_LIMITS = {
+  title: 80,
+  name: 40,
+  pinNote: 80,
+  messageText: 500,
+};
+
+export const PIN_CATEGORIES = ['hazard', 'casualty', 'access', 'info'] as const;
+export type PinCategory = (typeof PIN_CATEGORIES)[number];
+
+export interface Pin {
+  /** Chosen by the client; also the idempotency key. */
+  id: string;
+  lat: number;
+  lon: number;
+  note: string;
+  category: PinCategory | null;
+  droneId: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  /** Chosen by the client; also the idempotency key. */
+  id: string;
+  from: string;
+  fromName: string;
+  /** 'everyone', or the participant ids that may read it besides the sender. */
+  to: 'everyone' | string[];
+  text: string;
+  droneId: string | null;
+  at: string;
+}
+
+export interface CreatePinRequest {
+  id: string;
+  lat: number;
+  lon: number;
+  note: string;
+  category?: PinCategory;
+  droneId?: string;
+  participantId: string;
+}
+
+export interface SendMessageRequest {
+  id: string;
+  from: string;
+  to: 'everyone' | string[];
+  text: string;
+  droneId?: string;
+}
+
 interface IncidentEventBase {
   id: string;
   /** Per incident: starts at 1, increases by 1. */
@@ -257,7 +310,11 @@ export type IncidentEventBody =
   | { type: 'incident_started'; payload: { title: string } }
   | { type: 'participant_joined'; payload: { participant: Participant } }
   | { type: 'participant_left'; payload: { participantId: string } }
-  | { type: 'incident_ended'; payload: { endedAt: string } };
+  | { type: 'incident_ended'; payload: { endedAt: string } }
+  | { type: 'pin_added'; payload: { pin: Pin } }
+  | { type: 'message_sent'; payload: { message: ChatMessage } }
+  /** Stands in for an event this participant may not see, so their seq has no gaps. */
+  | { type: 'hidden'; payload: Record<string, never> };
 
 export type IncidentEvent = IncidentEventBase & IncidentEventBody;
 
@@ -266,6 +323,9 @@ export interface IncidentSnapshot {
   /** Includes people who left (leftAt set). */
   participants: Participant[];
   events: IncidentEvent[];
+  pins: Pin[];
+  /** Only the messages the viewer may read. */
+  messages: ChatMessage[];
   lastSeq: number;
 }
 

@@ -11,6 +11,8 @@ const snapshot: IncidentSnapshot = {
   incident: { id: 'i1', title: 'Fire', status: 'active', createdAt: me.joinedAt, endedAt: null, createdByName: 'Asha' },
   participants: [me],
   events: [],
+  pins: [],
+  messages: [],
   lastSeq: 2,
 };
 

@@ -6,6 +6,9 @@ import { config } from '../config';
 import { useDeviceSubscriptions } from '../hooks/useDeviceSubscriptions';
 import { startClock } from '../incident/clock';
 import { ConnectionBanner } from '../components/ConnectionBanner';
+import { ChatPanel } from '../components/ChatPanel';
+import { PinList } from '../components/PinList';
+import { PinTools } from '../components/PinTools';
 import { socketClient } from '../socket/socket-client';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { AlertToasts } from '../components/AlertToasts';
@@ -55,6 +58,7 @@ export function CockpitPage() {
       <aside className="cockpit-left">
         <IncidentBar />
         <ParticipantList />
+        <PinList />
         <DeviceList />
         <TelemetryPanel />
       </aside>
@@ -64,6 +68,8 @@ export function CockpitPage() {
         </Suspense>
         <VideoTile />
         <ConnectionBanner />
+        <PinTools />
+        <ChatPanel />
       </main>
       <AlertToasts />
     </div>

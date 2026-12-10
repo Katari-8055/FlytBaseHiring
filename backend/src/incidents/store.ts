@@ -1,6 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { PIN_CATEGORIES } from '@cockpit/protocol';
 import type {
+  ChatMessage,
   CreateIncidentRequest,
+  CreatePinRequest,
+  Pin,
+  PinCategory,
+  SendMessageRequest,
   Incident,
   IncidentEvent,
   IncidentEventBody,
@@ -12,6 +18,7 @@ import type {
   Participant,
 } from '@cockpit/protocol';
 import { incidentConfig } from './config.js';
+import { canReadMessage, eventFor } from './visibility.js';
 
 export class IncidentError extends Error {
   constructor(
@@ -26,6 +33,8 @@ interface IncidentRecord {
   incident: Incident;
   participants: Participant[];
   events: IncidentEvent[];
+  pins: Map<string, Pin>;
+  messages: Map<string, ChatMessage>;
   nextSeq: number;
   /** Server-only secrets, by participant id. */
   secrets: Map<string, { key: string; clientId: string }>;
@@ -44,6 +53,16 @@ function text(value: unknown, field: string, max: number): string {
   const trimmed = value.trim();
   if (trimmed.length > max) throw new IncidentError(400, `${field} must be at most ${max} characters`);
   return trimmed;
+}
+
+const optionalDrone = (value: unknown): string | null =>
+  value === undefined || value === null || value === '' ? null : text(value, 'droneId', incidentConfig.maxTokenLength);
+
+function coordinate(value: unknown, field: string, limit: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > limit) {
+    throw new IncidentError(400, `${field} must be a number between -${limit} and ${limit}`);
+  }
+  return value;
 }
 
 export class IncidentStore {
@@ -77,6 +96,8 @@ export class IncidentStore {
       incident,
       participants: [],
       events: [],
+      pins: new Map(),
+      messages: new Map(),
       nextSeq: 1,
       secrets: new Map(),
       joinRequests: new Map(),
@@ -91,14 +112,89 @@ export class IncidentStore {
     return [...this.records.values()].map((r) => ({ ...r.incident, participantCount: this.present(r).length }));
   }
 
-  snapshot(incidentId: string): IncidentSnapshot {
+  /** `viewerId` null shows only what is public. */
+  snapshot(incidentId: string, viewerId: string | null = null): IncidentSnapshot {
     const r = this.record(incidentId);
     return {
       incident: { ...r.incident },
       participants: r.participants.map((p) => ({ ...p })),
-      events: [...r.events],
+      events: r.events.map((e) => eventFor(e, viewerId)),
+      pins: [...r.pins.values()],
+      messages: [...r.messages.values()].filter((m) => canReadMessage(m, viewerId)),
       lastSeq: r.nextSeq - 1,
     };
+  }
+
+  /** Whose key is this? null if it belongs to nobody currently inside. */
+  viewerFor(incidentId: string, key: unknown): string | null {
+    const r = this.records.get(incidentId);
+    return r?.participants.find((p) => this.keyMatches(r, p.id, key))?.id ?? null;
+  }
+
+  addPin(incidentId: string, body: Partial<CreatePinRequest>, key: unknown): Pin {
+    const r = this.activeRecord(incidentId);
+    const author = this.authenticate(r, body.participantId, key);
+    const id = text(body.id, 'id', incidentConfig.maxTokenLength);
+
+    const existing = r.pins.get(id);
+    if (existing) {
+      if (existing.createdBy !== author.id) throw new IncidentError(409, 'that id is already used');
+      return existing;
+    }
+
+    const category = body.category ?? null;
+    if (category !== null && !PIN_CATEGORIES.includes(category as PinCategory)) {
+      throw new IncidentError(400, `category must be one of ${PIN_CATEGORIES.join(', ')}`);
+    }
+    const pin: Pin = {
+      id,
+      lat: coordinate(body.lat, 'lat', 90),
+      lon: coordinate(body.lon, 'lon', 180),
+      note: text(body.note, 'note', incidentConfig.maxNoteLength),
+      category,
+      droneId: optionalDrone(body.droneId),
+      createdBy: author.id,
+      createdByName: author.name,
+      createdAt: this.now().toISOString(),
+    };
+    r.pins.set(id, pin);
+    this.addEvent(r, author.id, author.name, { type: 'pin_added', payload: { pin } });
+    return pin;
+  }
+
+  sendMessage(incidentId: string, body: Partial<SendMessageRequest>, key: unknown): ChatMessage {
+    const r = this.activeRecord(incidentId);
+    const author = this.authenticate(r, body.from, key);
+    const id = text(body.id, 'id', incidentConfig.maxTokenLength);
+
+    const existing = r.messages.get(id);
+    if (existing) {
+      if (existing.from !== author.id) throw new IncidentError(409, 'that id is already used');
+      return existing;
+    }
+
+    const message: ChatMessage = {
+      id,
+      from: author.id,
+      fromName: author.name,
+      to: this.recipients(r, author.id, body.to),
+      text: text(body.text, 'text', incidentConfig.maxMessageLength),
+      droneId: optionalDrone(body.droneId),
+      at: this.now().toISOString(),
+    };
+    r.messages.set(id, message);
+    this.addEvent(r, author.id, author.name, { type: 'message_sent', payload: { message } });
+    return message;
+  }
+
+  /** Someone who has just left may still be addressed; they read it if they return. */
+  private recipients(r: IncidentRecord, senderId: string, to: unknown): 'everyone' | string[] {
+    if (to === 'everyone') return 'everyone';
+    const ids = Array.isArray(to) ? [...new Set(to)].filter((id) => id !== senderId) : [];
+    if (ids.length === 0 || !ids.every((id) => r.participants.some((p) => p.id === id))) {
+      throw new IncidentError(400, "to must be 'everyone' or a list of participants in this incident");
+    }
+    return ids as string[];
   }
 
   join(incidentId: string, body: Partial<JoinIncidentRequest>): JoinIncidentResponse {
@@ -122,8 +218,15 @@ export class IncidentStore {
       return this.joined(r, inside);
     }
 
-    const participant: Participant = { id: randomUUID(), name, joinedAt: this.now().toISOString(), leftAt: null };
-    r.participants.push(participant);
+    // The same tab coming back under the same name is the same person, so their private messages are still theirs.
+    let participant = r.participants.find((p) => p.name === name && r.secrets.get(p.id)?.clientId === clientId);
+    if (participant) {
+      participant.joinedAt = this.now().toISOString();
+      participant.leftAt = null;
+    } else {
+      participant = { id: randomUUID(), name, joinedAt: this.now().toISOString(), leftAt: null };
+      r.participants.push(participant);
+    }
     r.secrets.set(participant.id, { key: randomBytes(24).toString('base64url'), clientId });
     r.joinRequests.set(requestKey, participant.id);
     this.addEvent(r, participant.id, name, { type: 'participant_joined', payload: { participant: { ...participant } } });

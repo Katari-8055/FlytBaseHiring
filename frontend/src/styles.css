@@ -165,6 +165,30 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .fresh-stale { background: var(--caution-container); color: var(--caution-30); }
 .fresh-lost { background: var(--error-container); color: var(--error-50); }
 .device-name, .device-sub { white-space: nowrap; }
+.device-main { min-width: max-content; }
+
+/* Pins and chat */
+.pin-panel { flex-shrink: 0; }
+.pin-tools { position: absolute; top: 12px; left: 12px; z-index: 6; }
+.pin-button { background: var(--bg-level-1); }
+.pin-form { display: flex; flex-direction: column; gap: 6px; width: 280px; padding: 10px; font-size: 12px; background: var(--bg-level-1); border: 1px solid var(--outline-secondary); border-radius: 8px; }
+.pin-form p { margin: 0; }
+.chat-panel { position: absolute; right: 12px; bottom: 12px; width: 320px; max-height: min(520px, calc(100% - 24px)); display: flex; flex-direction: column; z-index: 6; background: var(--bg-level-1); border: 1px solid var(--outline-primary); border-radius: 8px; font-size: 12px; }
+.chat-title { text-align: left; padding: 8px 10px; background: var(--bg-level-2); color: var(--text-1); border: none; border-radius: 8px 8px 0 0; font-weight: 600; }
+.chat-scroll { flex: 1; min-height: 60px; overflow: auto; padding: 6px 10px; display: flex; flex-direction: column-reverse; }
+.chat-scroll p { margin: 0; }
+.chat-scroll > div { flex-shrink: 0; }
+.chat-form { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--outline-primary); }
+.chat-to summary { cursor: pointer; overflow-wrap: anywhere; }
+.chat-to summary[data-private='true'] { color: var(--caution-30); font-weight: 600; }
+.chat-to label { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+.chat-ended { margin: 0; padding: 8px 10px; }
+.message-list { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.message { padding: 4px 0; }
+.message-private { border-left: 3px solid var(--caution-30); padding-left: 6px; }
+.message-pending { opacity: 0.7; }
+.message-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.message-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .drone-panel { flex-shrink: 0; }
 .drone-freshness { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
 .drone-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0 0 8px; font-size: 12px; }
@@ -182,6 +206,7 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
   .cockpit { grid-template-columns: 1fr; grid-template-rows: 48px 220px 1fr; grid-template-areas: 'top' 'left' 'map'; }
   .cockpit-left { border-right: none; border-bottom: 1px solid var(--outline-primary); }
   .video-tile { width: 200px; }
+  .chat-panel { width: min(320px, calc(100% - 24px)); max-height: 55%; }
 }
 .video-state-reconnecting { color: var(--caution-30); }
 .video-state-live { color: var(--success-50); }

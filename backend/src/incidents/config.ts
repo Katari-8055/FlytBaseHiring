@@ -1,6 +1,10 @@
+import { INCIDENT_LIMITS } from '@cockpit/protocol';
+
 export const incidentConfig = {
-  maxTitleLength: 80,
-  maxNameLength: 40,
-  /** clientId and idempotencyKey. */
+  maxTitleLength: INCIDENT_LIMITS.title,
+  maxNameLength: INCIDENT_LIMITS.name,
+  maxNoteLength: INCIDENT_LIMITS.pinNote,
+  maxMessageLength: INCIDENT_LIMITS.messageText,
+  /** clientId, idempotencyKey, pin and message ids, drone ids. */
   maxTokenLength: 100,
 };

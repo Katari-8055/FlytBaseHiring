@@ -6,7 +6,7 @@ import { TESTIDS } from '../testids';
 
 export interface MirrorItem {
   id: string;
-  kind: 'drone' | 'dock';
+  kind: 'drone' | 'dock' | 'pin';
   lat: number;
   lon: number;
   freshness: string | null;
@@ -35,6 +35,7 @@ export function writeMirror(list: HTMLElement, items: MirrorItem[]): void {
       screenY: item.screen ? String(Math.round(item.screen.y)) : '',
     });
     if (item.kind === 'drone') li.dataset.droneId = item.id;
+    if (item.kind === 'pin') li.dataset.pinId = item.id.slice('pin:'.length);
     if (item.freshness) li.dataset.freshness = item.freshness;
     li.textContent = item.label;
   }

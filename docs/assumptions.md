@@ -12,7 +12,7 @@ The product requirements document could not be opened. These are our own choices
 - Assumption: every incident shows all simulator drones, because the kit has no way to assign drones, change it in `frontend/src/pages/CockpitPage.tsx`.
 - Assumption: any current participant can end an incident, because there are no roles, change it in `end()` in `backend/src/incidents/store.ts`.
 - Assumption: an ended incident rejects every action, including leave, and the screen offers Close instead, because the record must not change, change it in `activeRecord()` in `backend/src/incidents/store.ts`.
-- Assumption: leaving ends your key, and joining again makes a new participant, because it is the simplest rule, change it in `backend/src/incidents/store.ts`.
+- Assumption: leaving ends your key; joining again from the same tab with the same name gives you your old identity and a new key, otherwise you are a new participant, because private messages must still be yours when you return, change it in `join()` in `backend/src/incidents/store.ts`.
 - Assumption: closing a tab does not remove you from the participant list, because only Leave creates a "left" event, change it in `backend/src/incidents/store.ts`.
 - Assumption: the list of incidents refreshes every 2 s and a request fails after 10 s, because that is quick enough without new socket topics, change it in `frontend/src/incident/config.ts`.
 - Assumption: a person's location (not built yet) would come from the browser's geolocation and be optional, because the PDF allows mocked locations, change it in `frontend/src/incident/session.ts`.
@@ -32,10 +32,18 @@ The product requirements document could not be opened. These are our own choices
 
 ## Pins and chat
 
-- Assumption: "sharing and pointing at places" means pins and messages, optionally tagged with a drone, because no screen or file sharing is described to us, change it in `backend/src/incidents/store.ts` (planned).
-- Assumption: any participant can remove any pin, and the removal is recorded, because teams share one picture, change it in `canRemovePin()` in `backend/src/incidents/store.ts` (planned).
-- Assumption: a private message is seen only by its sender and recipients, also in review, because that is what private means, change it in `canSee()` in `backend/src/incidents/store.ts` (planned).
-- Assumption: messages and pins cannot be edited, and text is limited to 500 characters (pin labels 80), because the record should stay honest and small, change it in `backend/src/incidents/config.ts` (planned).
+- Assumption: "sharing and pointing at places" means pins and messages, optionally tagged with a drone, because no screen or file sharing is described to us, change it in `backend/src/incidents/store.ts`.
+- Assumption: pins and messages cannot be edited or removed, because the record should stay honest and no remove action was asked for, change it in `backend/src/incidents/router.ts`.
+- Assumption: a private message is seen only by its sender and recipients, because that is what private means, change it in `backend/src/incidents/visibility.ts`.
+- Assumption: others see only that something happened (a `hidden` event with the same `seq` and time), because a missing number would look like lost data, change it in `eventFor()` in `backend/src/incidents/visibility.ts`.
+- Assumption: message text is limited to 500 characters and pin notes to 80, and empty text is refused, because the record should stay small, change it in `INCIDENT_LIMITS` in `protocol/src/index.ts`.
+- Assumption: pin categories are hazard, casualty, access and info, because a short fixed list is quick to pick in an emergency, change it in `PIN_CATEGORIES` in `protocol/src/index.ts`.
+- Assumption: a message can be sent to someone who has just left, and they read it if they return, because failing the send would lose it, change it in `recipients()` in `backend/src/incidents/store.ts`.
+- Assumption: a ticked recipient stays ticked if they leave, because a private message must never silently become public, change it in `frontend/src/components/ChatPanel.tsx`.
+- Assumption: a drone tag is a free id that the server does not check, because the backend has no fixed drone list to check against, change it in `optionalDrone()` in `backend/src/incidents/store.ts`.
+- Assumption: a failed pin is retried unchanged (Cancel to start again), because the server may already have it under that id, change it in `savePin` in `frontend/src/incident/incident.store.ts`.
+- Assumption: unsent messages and an unfinished pin are lost on refresh, because they were never confirmed, change it in `frontend/src/incident/incident.store.ts`.
+- Assumption: the chat starts folded on screens 800 px or narrower, because it would cover the map, change it in `frontend/src/incident/config.ts`.
 
 ## History and review
 

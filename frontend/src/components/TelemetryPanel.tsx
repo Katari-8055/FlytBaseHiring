@@ -1,5 +1,7 @@
 import { useClock } from '../incident/clock';
 import { agoText } from '../incident/freshness';
+import { useIncidentStore } from '../incident/incident.store';
+import { MessageList } from './MessageList';
 import { useDroneViews } from '../incident/useDroneView';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
@@ -21,6 +23,9 @@ export function TelemetryPanel() {
   const data = useTelemetryStore((s) => s.data);
   const connected = useClock((s) => s.status === 'connected');
   const viewOf = useDroneViews();
+  const session = useIncidentStore((s) => s.session);
+  const messages = useIncidentStore((s) => s.messages);
+  const participants = useIncidentStore((s) => s.participants);
 
   const device = devices.find((d) => d.id === selected);
   const droneId = device?.type === 'drone' ? device.id : device?.droneId;
@@ -101,6 +106,18 @@ export function TelemetryPanel() {
           </div>
         ))}
       </dl>
+
+      {view && session && (
+        <details open>
+          <summary>Messages about {view.name}</summary>
+          <MessageList
+            messages={messages.filter((m) => m.droneId === view.id)}
+            participants={participants}
+            selfId={session.participantId}
+            testId={TESTIDS.droneMessages}
+          />
+        </details>
+      )}
 
       {view && view.fields.length > 0 && (
         <details open className={view.freshness !== 'live' ? 'telemetry-old' : undefined}>

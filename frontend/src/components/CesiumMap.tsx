@@ -6,6 +6,7 @@ import { config, type MapTerrain, type MapTiles } from '../config';
 import { useClock } from '../incident/clock';
 import { droneForClick, readPosition, telemetryAge } from '../incident/droneView';
 import { agoText, freshnessOf, type Freshness } from '../incident/freshness';
+import { useIncidentStore } from '../incident/incident.store';
 import { useTelemetryStore, type TelemetryState } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
 import { writeMirror, type MirrorItem } from './map-mirror';
@@ -40,7 +41,9 @@ const LABEL_STYLE: Record<Freshness, { text: Cesium.Color; background: Cesium.Co
   lost: { text: Cesium.Color.WHITE, background: Cesium.Color.fromCssColorString('#c62f24') },
 };
 /** What each drawn entity represents, for the hidden mirror list. */
-const drawn = new WeakMap<Cesium.Entity, { kind: 'drone' | 'dock'; freshness: Freshness | null; selected: boolean }>();
+const drawn = new WeakMap<Cesium.Entity, { kind: MirrorItem['kind']; freshness: Freshness | null; selected: boolean }>();
+const PIN_PREFIX = 'pin:';
+const PIN_COLOR = Cesium.Color.fromCssColorString('#f16722');
 const STALE_AFTER_MS = 5000;
 /* Height reference: dotted drop line to the ground plus a height label beside the device. */
 const HEIGHT_LINE_MATERIAL = new Cesium.PolylineDashMaterialProperty({
@@ -224,6 +227,53 @@ function panToDevice(viewer: Cesium.Viewer, state: TelemetryState, lastSeq: { cu
   });
 }
 
+/** One marker per confirmed pin, keyed by pin id so it can never be drawn twice. */
+function syncPins(viewer: Cesium.Viewer): void {
+  const pins = useIncidentStore.getState().pins;
+  const wanted = new Set(pins.map((p) => PIN_PREFIX + p.id));
+  for (const entity of viewer.entities.values.slice()) {
+    const id = String(entity.id);
+    if (id.startsWith(PIN_PREFIX) && !wanted.has(id)) viewer.entities.remove(entity);
+  }
+  for (const pin of pins) {
+    if (viewer.entities.getById(PIN_PREFIX + pin.id)) continue;
+    const short = pin.note.length > 28 ? `${pin.note.slice(0, 27)}…` : pin.note;
+    const entity = viewer.entities.add({
+      id: PIN_PREFIX + pin.id,
+      position: Cesium.Cartesian3.fromDegrees(pin.lon, pin.lat),
+      point: {
+        pixelSize: 14,
+        color: PIN_COLOR,
+        outlineColor: Cesium.Color.WHITE,
+        outlineWidth: 2,
+        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+      label: {
+        text: `${pin.category ? `[${pin.category}] ` : ''}${short} · ${pin.createdByName}`,
+        font: '12px Inter, sans-serif',
+        showBackground: true,
+        backgroundColor: Cesium.Color.fromCssColorString('#1e1e20').withAlpha(0.85),
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+        pixelOffset: new Cesium.Cartesian2(0, -14),
+        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    });
+    drawn.set(entity, { kind: 'pin', freshness: null, selected: false });
+  }
+}
+
+/** Where on the ground a click landed. */
+function groundAt(viewer: Cesium.Viewer, at: Cesium.Cartesian2): { lat: number; lon: number } | null {
+  const ray = viewer.camera.getPickRay(at);
+  const point =
+    (ray && viewer.scene.globe.pick(ray, viewer.scene)) ?? viewer.camera.pickEllipsoid(at, viewer.scene.globe.ellipsoid);
+  if (!point) return null;
+  const geo = Cesium.Cartographic.fromCartesian(point);
+  return { lat: Cesium.Math.toDegrees(geo.latitude), lon: Cesium.Math.toDegrees(geo.longitude) };
+}
+
 function syncEntities(
   viewer: Cesium.Viewer,
   state: TelemetryState,
@@ -355,8 +405,10 @@ function syncEntities(
   }
 
   for (const entity of viewer.entities.values.slice()) {
-    if (!byId.has(ownerId(String(entity.id)))) viewer.entities.remove(entity);
+    const id = String(entity.id);
+    if (!id.startsWith(PIN_PREFIX) && !byId.has(ownerId(id))) viewer.entities.remove(entity);
   }
+  syncPins(viewer);
 
   viewer.scene.requestRender();
 }
@@ -418,6 +470,12 @@ export function CesiumMap() {
 
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
+      const incidents = useIncidentStore.getState();
+      if (incidents.placingPin) {
+        const spot = groundAt(viewer, movement.position);
+        if (spot) incidents.placePin(spot.lat, spot.lon);
+        return;
+      }
       // Everything under the pointer: a neighbour's label can lie on top of the icon clicked.
       const hits = viewer.scene
         .drillPick(movement.position, 8)
@@ -439,9 +497,14 @@ export function CesiumMap() {
     // Redraw on the clock too, so a drone that goes silent changes its look.
     const unsubscribeClock = useClock.subscribe(() => redraw(useTelemetryStore.getState()));
 
+    const unsubscribePins = useIncidentStore.subscribe((state, previous) => {
+      if (state.pins !== previous.pins) redraw(useTelemetryStore.getState());
+    });
+
     return () => {
       unsubscribe();
       unsubscribeClock();
+      unsubscribePins();
       handler.destroy();
       viewerRef.current = null;
       viewer.destroy();

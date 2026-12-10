@@ -130,6 +130,12 @@ Plain JSON under `http://localhost:4000/api/incidents`. Errors are `{ error }`.
 | POST | `/:id/join` | `{ name, clientId, idempotencyKey }` | `{ participant, key }` |
 | POST | `/:id/leave` | `{ participantId }` | `{ ok }` |
 | POST | `/:id/end` | `{ participantId }` | `{ incident }` |
+| POST | `/:id/pins` | `{ id, lat, lon, note, category?, droneId?, participantId }` | `{ pin }` |
+| POST | `/:id/messages` | `{ id, from, to, text, droneId? }` (`to`: `"everyone"` or participant ids) | `{ message }` |
+
+Pins and messages also need the key header. The `id` is chosen by the client; sending it again
+returns the same item. `GET /:id` returns private messages only with the reader's key.
+Others receive a `hidden` event in their place, so `seq` has no gaps.
 
 Live updates: `Subscribe { topic, key }` on `flytbase/incident/{incidentId}/participant/{participantId}`.
 The server sends `{ kind: "snapshot" | "event" | "refused", ... }` on that topic.

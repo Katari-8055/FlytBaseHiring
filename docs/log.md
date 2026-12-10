@@ -19,7 +19,7 @@
 - Not checked: map and video (video autostart was off, map was still loading in the screenshot), Docker mode.
 
 **Open for later steps**
-- Private messages (1C) take a `seq` that others do not receive, which would look like a gap to the 1D gap detector. Plan: send non-recipients an empty placeholder event with the same `seq`.
+- Private messages and gap-free `seq`: solved in 1C with `hidden` events.
 - People's locations ("where the other people are" in the assignment PDF) are not in 1A to 1D yet.
 
 ## 1B: drone detail and freshness
@@ -47,3 +47,28 @@
 **Open**
 - In some runs the video read `frozen` for a moment just after first going live, while the 3D map was still loading in the headless browser. The tester should allow a warm-up before judging video.
 - With `socket-drop` below 100 %, a drone can briefly show STALE. That is truthful, not a bug.
+
+## 1C: pins and chat
+
+**Built**
+- Pins: Add pin, click the map, note with optional category and drone. Shown in a list and on the map.
+- Chat: to everyone or chosen people, optional drone tag. The drone panel shows that drone's messages.
+- Sending, failed (with Retry) and sent states. Nothing is shown as sent before the server confirms.
+- Server routes `POST /:id/pins` and `POST /:id/messages`; per-person filtering in `visibility.ts`.
+- Rejoining from the same tab with the same name keeps your identity.
+
+**Problems found by running it, and fixed**
+- Two instant clicks on Send made two messages: the second came before the input cleared. The draft now has its id before sending. The first unit test missed it and was tightened.
+- A failed message appeared above the older ones instead of below.
+- The LIVE badge overlapped the drone name once the left column got a scrollbar.
+- The open chat covered the video on a phone-width screen.
+
+**Checked**
+- `npm run typecheck` and `npm test`: pass (92 tests).
+- Isolated copy of the app on spare ports, three separate headless Chrome users: 17 checks pass, including pin by real mouse click, one pin each, private message absent from the third person's page (also after refresh), drone filter, blocked send then retry, recipient leaves and returns.
+- Not checked: Docker mode, video during these steps (video server was off).
+
+**Open**
+- People's locations are still not built.
+- A hidden event tells others that a private message was sent and when (not who or what).
+- The incident panels make the left column scroll on a laptop screen.

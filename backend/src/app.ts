@@ -7,6 +7,7 @@ import { parseParticipantTopic, participantTopic } from '@cockpit/protocol';
 import type { Command, CommandAck, IncidentMessage } from '@cockpit/protocol';
 import { incidentErrors, incidentRouter } from './incidents/router.js';
 import { IncidentStore } from './incidents/store.js';
+import { eventFor } from './incidents/visibility.js';
 import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
 import { SimClient } from './control/sim-client.js';
@@ -37,9 +38,11 @@ export function createApp(opts: AppOptions) {
   let faults: FaultController | undefined;
 
   const incidents = new IncidentStore({
-    // Everyone still inside gets the event on their own topic; someone who left is cut off.
+    // Everyone still inside gets the event on their own topic, filtered for them; someone who left is cut off.
     onEvent: (incidentId, event, presentIds) => {
-      for (const id of presentIds) hub.sendPrivate(participantTopic(opts.orgId, incidentId, id), { kind: 'event', event });
+      for (const id of presentIds) {
+        hub.sendPrivate(participantTopic(opts.orgId, incidentId, id), { kind: 'event', event: eventFor(event, id) });
+      }
       if (event.type === 'participant_left') {
         hub.closePrivate(participantTopic(opts.orgId, incidentId, event.payload.participantId));
       }
@@ -50,7 +53,8 @@ export function createApp(opts: AppOptions) {
     const parsed = parseParticipantTopic(t);
     if (!parsed || parsed.orgId !== opts.orgId) return { kind: 'refused', reason: 'bad_key' };
     const reason = incidents.checkSubscribe(parsed.incidentId, parsed.participantId, key);
-    return reason ? { kind: 'refused', reason } : { kind: 'snapshot', snapshot: incidents.snapshot(parsed.incidentId) };
+    if (reason) return { kind: 'refused', reason };
+    return { kind: 'snapshot', snapshot: incidents.snapshot(parsed.incidentId, parsed.participantId) };
   };
 
   const hub = attachSocket(httpServer, {

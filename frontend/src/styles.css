@@ -104,6 +104,7 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .device-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .device-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; background: var(--surface-default); border: 1px solid transparent; }
 .device-row:hover { background: var(--surface-hover); }
+.device-row:focus-visible { outline: 2px solid var(--primary-200); outline-offset: 1px; }
 .device-row.selected { background: var(--surface-selected); border-color: var(--primary-200); }
 .device-main { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .device-name { color: var(--text-1); font-weight: 500; }
@@ -220,6 +221,13 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
   .cockpit-left { border-right: none; border-bottom: 1px solid var(--outline-primary); }
   .video-tile { width: 200px; }
   .chat-panel { width: min(320px, calc(100% - 24px)); max-height: 55%; }
+}
+/* Narrow map: the view buttons move out of the way, and the video sits above the folded chat. */
+@media (max-width: 1100px) {
+  .map-view-toggle { left: auto; right: 12px; top: 12px; bottom: auto; transform: none; }
+}
+@media (max-width: 1000px) {
+  .video-tile { bottom: 56px; }
 }
 .video-state-reconnecting { color: var(--caution-30); }
 .video-state-live { color: var(--success-50); }

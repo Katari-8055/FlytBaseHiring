@@ -1,0 +1,83 @@
+/** The tester's own subscription to the same telemetry the browser gets: the truth about the drones. */
+import { io, type Socket } from 'socket.io-client';
+import { config, protocol } from '../config';
+import { get } from './api';
+
+export interface Device {
+  id: string;
+  name: string;
+  type: 'drone' | 'dock';
+  dockId?: string;
+}
+
+export interface Sample {
+  at: number;
+  payload: any;
+}
+
+export class Feed {
+  devices: Device[] = [];
+  private socket!: Socket;
+  private history = new Map<string, Sample[]>();
+  /** Server clock minus ours. */
+  private offset = 0;
+
+  now = () => Date.now() + this.offset;
+
+  async start(): Promise<void> {
+    const before = Date.now();
+    const { now } = await get<{ now: number }>('/api/time');
+    this.offset = now - (before + Date.now()) / 2;
+    this.devices = (await get<{ devices: Device[] }>('/api/devices')).devices;
+    this.socket = io(config.api, { auth: { 'org-id': config.orgId }, transports: ['websocket'] });
+    this.socket.on('connect', () => this.subscribeAll());
+    // socket.io does not come back by itself after the server cuts or refuses a socket.
+    this.socket.on('disconnect', (reason) => reason === 'io server disconnect' && setTimeout(() => this.socket.connect(), 500));
+    this.socket.on('connect_error', () => !this.socket.active && setTimeout(() => this.socket.connected || this.socket.connect(), 1000));
+    this.socket.onAny((topic: string, payload: unknown) => {
+      const list = this.history.get(topic) ?? [];
+      list.push({ at: this.now(), payload });
+      if (list.length > 60) list.shift();
+      this.history.set(topic, list);
+    });
+  }
+
+  private subscribeAll(): void {
+    for (const d of this.devices) {
+      for (const attribute of d.type === 'drone' ? protocol.droneAttributes : ['dock']) {
+        this.socket.emit(protocol.subscribe, { topic: protocol.telemetryTopic(config.orgId, d.id, attribute) });
+      }
+    }
+  }
+
+  stop(): void {
+    this.socket?.close();
+  }
+
+  get drones(): Device[] {
+    return this.devices.filter((d) => d.type === 'drone');
+  }
+
+  samples(device: string, attribute: string): Sample[] {
+    return this.history.get(protocol.telemetryTopic(config.orgId, device, attribute)) ?? [];
+  }
+
+  latest(device: string, attribute: string): any {
+    return this.samples(device, attribute).at(-1)?.payload;
+  }
+
+  /** Age of the drone's data by the time written inside it; the older of position and heartbeat. */
+  age(drone: string): number {
+    const position = this.latest(drone, 'global_position')?.timestamp;
+    const heartbeat = this.latest(drone, 'heartbeat')?.device_heartbeat_timestamp;
+    const times = [position, heartbeat].filter((t): t is number => typeof t === 'number');
+    return times.length ? this.now() - Math.min(...times) : Infinity;
+  }
+
+  /** Positions received lately: the screen may be showing any one of them. */
+  recentPositions(drone: string, withinMs = 3000): { latitude: number; longitude: number }[] {
+    const all = this.samples(drone, 'global_position');
+    const recent = all.filter((s) => s.at >= this.now() - withinMs);
+    return (recent.length ? recent : all.slice(-1)).map((s) => s.payload?.position).filter(Boolean);
+  }
+}

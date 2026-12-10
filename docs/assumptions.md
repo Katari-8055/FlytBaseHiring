@@ -43,7 +43,7 @@ The product requirements document could not be opened. These are our own choices
 - Assumption: a drone tag is a free id that the server does not check, because the backend has no fixed drone list to check against, change it in `optionalDrone()` in `backend/src/incidents/store.ts`.
 - Assumption: a failed pin is retried unchanged (Cancel to start again), because the server may already have it under that id, change it in `savePin` in `frontend/src/incident/incident.store.ts`.
 - Assumption: unsent messages and an unfinished pin are lost on refresh, because they were never confirmed, change it in `frontend/src/incident/incident.store.ts`.
-- Assumption: the chat starts folded on screens 800 px or narrower, because it would cover the map, change it in `frontend/src/incident/config.ts`.
+- Assumption: the chat starts folded on screens 1000 px or narrower, because it would cover the video and map buttons, change it in `frontend/src/incident/config.ts`.
 
 ## History and review
 

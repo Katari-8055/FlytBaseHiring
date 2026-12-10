@@ -33,9 +33,17 @@ export function DeviceList() {
               data-freshness={freshness}
               data-selected={selected === drone.id}
               className={`device-row ${selected === drone.id ? 'selected' : ''}`}
+              role="button"
+              tabIndex={0}
+              aria-pressed={selected === drone.id}
               onClick={() => {
                 select(drone.id);
                 panTo(drone.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                e.currentTarget.click();
               }}
             >
               <div className="device-main">

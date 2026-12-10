@@ -160,8 +160,15 @@ function applyEvent(picture: Picture, event: IncidentEvent): Picture {
       };
     case 'incident_ended':
       return { ...picture, incident: { ...incident, status: 'ended', endedAt: event.payload.endedAt } };
-    case 'pin_added':
-      return { ...picture, pins: upsert(picture.pins, event.payload.pin) };
+    case 'pin_added': {
+      const { pin } = event.payload;
+      const pins = upsert(picture.pins, pin);
+      // BUG pin_twice: everyone except the author lists an arriving pin a second time.
+      if (bug('pin_twice') && pin.createdBy !== useIncidentStore.getState().session?.participantId) {
+        return { ...picture, pins: upsert(pins, { ...pin, id: `${pin.id}-2` }) };
+      }
+      return { ...picture, pins };
+    }
     case 'message_sent':
       return { ...picture, messages: upsert(picture.messages, event.payload.message) };
     default:
@@ -425,6 +432,8 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
           sync: 'live',
           ...settle(state, pins, messages),
         });
+        // BUG reconnect_dupes: the snapshot replayed after a reconnect is added to the old chat, not put in its place.
+        if (bug('reconnect_dupes') && state.incident) set({ messages: [...state.messages, ...messages] });
         for (const seq of early.keys()) if (seq <= lastSeq) early.delete(seq);
         drain();
       } else {

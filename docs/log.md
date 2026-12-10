@@ -128,3 +128,15 @@
   ("could not reach the server", although the server had added the person); another user's map not yet drawn; one
   map click not selecting a drone.
 - Seen once, present since 1C: two messages sent by one person with no gap can be accepted in the opposite order.
+
+## Part 2, group L3: switchable bugs
+
+**Built**
+- Six level 3 bugs: three in the browser, three on the server. Details in `docs/bugs.md`.
+
+**Checked**
+- `npm run typecheck` and `npm test`: pass (128 tests).
+- Docker stack, three headless Chrome users: no flag shows normal behaviour; each of the six flags shows only its own bug.
+- Test browsers had map imagery blocked, and later smaller windows, because this laptop reached 100% CPU.
+- No flags, final code: the L1, L2, L3 and pins-and-chat browser checks pass. The L1 script timed out once waiting for
+  the pin form (a map click that did not register) and passed in full on the rerun.

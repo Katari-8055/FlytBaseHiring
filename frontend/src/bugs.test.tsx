@@ -5,6 +5,7 @@ import { TelemetryPanel } from './components/TelemetryPanel';
 import { config } from './config';
 import { freshnessOf, videoStatus } from './incident/freshness';
 import { useIncidentStore } from './incident/incident.store';
+import { timeline } from './incident/review';
 import { useTelemetryStore } from './store/telemetry.store';
 import { TESTIDS } from './testids';
 
@@ -99,5 +100,66 @@ describe('switchable bugs (drones and video)', () => {
   it('wrong_drone_data on: new heading, previous data', () => {
     config.bugs = 'wrong_drone_data';
     expect(switchDrone()).toEqual(['drone-2', '11 %']);
+  });
+});
+
+describe('switchable bugs (several users)', () => {
+  const at = '2026-01-01T00:00:00Z';
+  const event = (seq: number, type: string, payload: object) =>
+    ({ id: `e${seq}`, seq, at, actorId: 'p2', actorName: 'Bo', type, payload }) as never;
+  const pin = { id: 'pin-1', lat: 1, lon: 2, note: 'gate', category: null, droneId: null, createdBy: 'p2', createdByName: 'Bo', createdAt: at };
+  const message = { id: 'm1', from: 'p2', fromName: 'Bo', to: 'everyone', text: 'hi', droneId: null, at };
+  const snapshot = {
+    kind: 'snapshot',
+    snapshot: {
+      incident: { id: 'i1', title: 'Fire', status: 'active', createdAt: at, endedAt: null, createdByName: 'Bo' },
+      participants: [me],
+      events: [event(1, 'message_sent', { message })],
+      pins: [],
+      messages: [message],
+      lastSeq: 1,
+    },
+  } as never;
+
+  beforeEach(() => {
+    store.getState().close();
+    store.setState({ session: { incidentId: 'i1', participantId: 'p1', key: 'k' } });
+  });
+  afterEach(() => {
+    config.bugs = '';
+  });
+
+  const receiveAll = () => {
+    store.getState().receive(snapshot);
+    store.getState().receive({ kind: 'event', event: event(2, 'pin_added', { pin }) } as never);
+    store.getState().receive(snapshot); // older than what we have: ignored
+    const replay = JSON.parse(JSON.stringify(snapshot));
+    replay.snapshot.lastSeq = 2;
+    replay.snapshot.pins = [pin];
+    const pinsLive = store.getState().pins.length;
+    store.getState().receive(replay); // what a reconnect delivers
+    return { pinsLive, messages: store.getState().messages.length };
+  };
+
+  it('off: one pin and one message', () => {
+    expect(receiveAll()).toEqual({ pinsLive: 1, messages: 1 });
+  });
+
+  it('pin_twice on: someone else’s pin is listed twice', () => {
+    config.bugs = 'pin_twice';
+    expect(receiveAll()).toEqual({ pinsLive: 2, messages: 1 });
+  });
+
+  it('reconnect_dupes on: the replayed chat is added again', () => {
+    config.bugs = 'reconnect_dupes';
+    expect(receiveAll()).toEqual({ pinsLive: 1, messages: 2 });
+  });
+
+  it('history_order: off keeps seq order, on files messages last', () => {
+    const events = [event(1, 'message_sent', { message }), event(2, 'incident_ended', { endedAt: at })];
+    const order = () => timeline(events, (id) => id).map((e) => e.seq);
+    expect(order()).toEqual([1, 2]);
+    config.bugs = 'history_order';
+    expect(order()).toEqual([2, 1]);
   });
 });

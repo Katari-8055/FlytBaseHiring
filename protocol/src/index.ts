@@ -407,4 +407,10 @@ export type BugName =
   | 'wrong_drone_data'
   | 'video_mismatch'
   | 'frozen_live'
-  | 'stale_looks_live';
+  | 'stale_looks_live'
+  | 'pin_twice'
+  | 'reconnect_dupes'
+  | 'history_order'
+  | 'dm_leak'
+  | 'ended_mutation'
+  | 'history_missing';

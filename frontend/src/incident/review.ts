@@ -1,6 +1,7 @@
 /** Which past incident is being looked at, and how each event reads in its timeline. */
 import { create } from 'zustand';
 import type { IncidentEvent } from '@cockpit/protocol';
+import { bug } from '../bugs';
 
 export const useReview = create<{ incidentId: string | null }>(() => ({ incidentId: null }));
 
@@ -25,6 +26,8 @@ export function timeline(events: IncidentEvent[], droneName: (id: string) => str
   const ordered = [...events].sort((a, b) => a.seq - b.seq);
   const names = new Map<string, string>();
   for (const e of ordered) if (e.type === 'participant_joined') names.set(e.payload.participant.id, e.payload.participant.name);
+  // BUG history_order: chat messages are filed after everything else, even after the end.
+  if (bug('history_order')) ordered.sort((a, b) => Number(a.type === 'message_sent') - Number(b.type === 'message_sent'));
   const about = (droneId: string | null) => (droneId ? ` [${droneName(droneId)}]` : '');
 
   const describe = (e: IncidentEvent): { what: string; droneId?: string | null } => {

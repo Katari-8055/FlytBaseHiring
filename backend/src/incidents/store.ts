@@ -136,11 +136,14 @@ export class IncidentStore {
     const r = this.record(incidentId);
     const after = afterSeq === undefined ? 0 : Number(afterSeq);
     if (!Number.isInteger(after) || after < 0) throw new IncidentError(400, 'afterSeq must be a whole number, 0 or more');
-    return {
-      incident: { ...r.incident },
-      events: r.events.filter((e) => e.seq > after).map((e) => eventFor(e, viewerId)),
-      lastSeq: r.nextSeq - 1,
-    };
+    let events = r.events.filter((e) => e.seq > after).map((e) => eventFor(e, viewerId));
+    // BUG history_missing: the record of an ended incident leaves out its pins (seq stays, so no gap is chased).
+    if (bug('history_missing') && r.incident.status === 'ended') {
+      events = events.map((e) =>
+        e.type === 'pin_added' ? { ...e, actorId: null, actorName: '', type: 'hidden', payload: {} } : e,
+      );
+    }
+    return { incident: { ...r.incident }, events, lastSeq: r.nextSeq - 1 };
   }
 
   /**
@@ -167,7 +170,7 @@ export class IncidentStore {
   }
 
   addPin(incidentId: string, body: Partial<CreatePinRequest>, key: unknown): Pin {
-    const r = this.activeRecord(incidentId);
+    const r = this.openForPosts(incidentId);
     const author = this.authenticate(r, body.participantId, key);
     const id = text(body.id, 'id', incidentConfig.maxTokenLength);
 
@@ -198,7 +201,7 @@ export class IncidentStore {
   }
 
   sendMessage(incidentId: string, body: Partial<SendMessageRequest>, key: unknown): ChatMessage {
-    const r = this.activeRecord(incidentId);
+    const r = this.openForPosts(incidentId);
     const author = this.authenticate(r, body.from, key);
     const id = text(body.id, 'id', incidentConfig.maxTokenLength);
 
@@ -315,6 +318,12 @@ export class IncidentStore {
     const r = this.record(incidentId);
     if (r.incident.status === 'ended') throw new IncidentError(409, 'this incident has ended');
     return r;
+  }
+
+  /** May a pin or message still be added? */
+  private openForPosts(incidentId: string): IncidentRecord {
+    // BUG ended_mutation: pins and messages are still accepted after the end.
+    return bug('ended_mutation') ? this.record(incidentId) : this.activeRecord(incidentId);
   }
 
   private participant(r: IncidentRecord, id: string): Participant {

@@ -5,10 +5,11 @@ import cors from 'cors';
 import express from 'express';
 import { parseParticipantTopic, participantTopic } from '@cockpit/protocol';
 import type { Command, CommandAck, IncidentMessage } from '@cockpit/protocol';
+import { bug } from './bugs.js';
 import { incidentErrors, incidentRouter } from './incidents/router.js';
 import { IncidentStore } from './incidents/store.js';
 import { incidentConfig } from './incidents/config.js';
-import { eventFor } from './incidents/visibility.js';
+import { canReadMessage, eventFor } from './incidents/visibility.js';
 import { DroneWatcher } from './incidents/watcher.js';
 import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
@@ -42,8 +43,14 @@ export function createApp(opts: AppOptions) {
   const incidents = new IncidentStore({
     // Everyone still inside gets the event on their own topic, filtered for them; someone who left is cut off.
     onEvent: (incidentId, event, presentIds) => {
+      // BUG dm_leak: one person who was not addressed is also sent the private message.
+      const extra =
+        bug('dm_leak') && event.type === 'message_sent'
+          ? presentIds.find((id) => !canReadMessage(event.payload.message, id))
+          : undefined;
       for (const id of presentIds) {
-        hub.sendPrivate(participantTopic(opts.orgId, incidentId, id), { kind: 'event', event: eventFor(event, id) });
+        const forThem = id === extra ? event : eventFor(event, id);
+        hub.sendPrivate(participantTopic(opts.orgId, incidentId, id), { kind: 'event', event: forThem });
       }
       if (event.type === 'participant_left') {
         hub.closePrivate(participantTopic(opts.orgId, incidentId, event.payload.participantId));

@@ -7,6 +7,7 @@ export interface IncidentSession {
 
 const SESSION = 'incident.session';
 const CLIENT_ID = 'incident.clientId';
+const PAST_KEYS = 'incident.keys';
 
 /** Random id. Uses getRandomValues so it also works on plain http from another machine. */
 export function newId(): string {
@@ -33,6 +34,21 @@ export function loadSession(): IncidentSession | null {
 }
 
 export function saveSession(session: IncidentSession | null): void {
-  if (session) sessionStorage.setItem(SESSION, JSON.stringify(session));
-  else sessionStorage.removeItem(SESSION);
+  if (!session) {
+    sessionStorage.removeItem(SESSION);
+    return;
+  }
+  sessionStorage.setItem(SESSION, JSON.stringify(session));
+  sessionStorage.setItem(PAST_KEYS, JSON.stringify({ ...pastKeys(), [session.incidentId]: session.key }));
 }
+
+function pastKeys(): Record<string, string> {
+  try {
+    return (JSON.parse(sessionStorage.getItem(PAST_KEYS) ?? '{}') as Record<string, string> | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** The last key this tab held for an incident, so private messages can be reviewed later. */
+export const reviewKey = (incidentId: string): string | undefined => pastKeys()[incidentId];

@@ -1,6 +1,6 @@
 # Assumptions
 
-The product requirements document could not be opened. These are our own choices, made from the assignment PDF and the starter kit. Files marked "planned" do not exist yet.
+The product requirements document could not be opened. These are our own choices, made from the assignment PDF and the starter kit.
 
 ## Incidents and people
 
@@ -47,11 +47,15 @@ The product requirements document could not be opened. These are our own choices
 
 ## History and review
 
-- Assumption: drone positions are recorded once per second while an incident is active, because that is enough to replay movement, change it in `backend/src/incidents/config.ts` (planned).
-- Assumption: the record holds what the backend actually delivered, so dropped telemetry shows as a gap, because it should match what people could see, change it in `backend/src/incidents/recorder.ts` (planned).
-- Assumption: review does not replay video, because the clip loops and recording it is out of scope, change it in `frontend/src/pages/ReviewPage.tsx` (planned).
-- Assumption: anyone can review a closed incident's public record, and private messages need that participant's key, because there are no accounts, change it in `backend/src/incidents/router.ts` (planned).
-- Assumption: all data is lost when the backend restarts, because the starter is in-memory and a database is not allowed, change it in `backend/src/incidents/store.ts` (planned).
+- Assumption: the history holds incident events and drone freshness changes, not drone positions, because the timeline asked for transitions and there is no movement replay, change it in `backend/src/incidents/watcher.ts`.
+- Assumption: drone changes are recorded by the backend from what it actually delivered, checked every 0.5 s, so a drone already stale when an incident starts is recorded at once, change it in `noteDrones()` in `backend/src/incidents/store.ts`.
+- Assumption: the snapshot sent on subscribe already carries the history, so a late joiner needs no second request, change it in `snapshot()` in `backend/src/incidents/store.ts`.
+- Assumption: anyone can review an incident's public record; private messages need a key this tab held (also after you left, once it has ended), because there are no accounts, change it in `viewerFor()` in `backend/src/incidents/store.ts`.
+- Assumption: private messages you may not read do not appear in your timeline at all, because showing a placeholder would draw attention to them, change it in `timeline()` in `frontend/src/incident/review.ts`.
+- Assumption: only pins and messages are resent automatically after a reconnect, and only if the network or server failed (not if the server refused them); Start, Join, Leave and End wait for another click, because repeating them unasked would surprise people, change it in `reconnected` in `frontend/src/incident/incident.store.ts`.
+- Assumption: after 10 s without a connection the state reads "disconnected" (it keeps retrying), because "reconnecting" for minutes is misleading, change it in `frontend/src/incident/config.ts`.
+- Assumption: a server restart loses every incident and the browser says "this incident no longer exists", because storage is in memory, change it in `backend/src/incidents/store.ts`.
+- Assumption: review does not replay video, because recording it is out of scope, change it in `frontend/src/components/ReviewPanel.tsx`.
 
 ## Devices
 

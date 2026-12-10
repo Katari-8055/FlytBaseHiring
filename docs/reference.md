@@ -132,10 +132,13 @@ Plain JSON under `http://localhost:4000/api/incidents`. Errors are `{ error }`.
 | POST | `/:id/end` | `{ participantId }` | `{ incident }` |
 | POST | `/:id/pins` | `{ id, lat, lon, note, category?, droneId?, participantId }` | `{ pin }` |
 | POST | `/:id/messages` | `{ id, from, to, text, droneId? }` (`to`: `"everyone"` or participant ids) | `{ message }` |
+| GET | `/:id/events?afterSeq=N` | (key header optional) | `{ incident, events, lastSeq }` |
 
 Pins and messages also need the key header. The `id` is chosen by the client; sending it again
 returns the same item. `GET /:id` returns private messages only with the reader's key.
 Others receive a `hidden` event in their place, so `seq` has no gaps.
+The backend also adds `drone_freshness` events (`{ droneId, freshness, lastDataAt }`) when a drone goes
+stale, lost or live again.
 
 Live updates: `Subscribe { topic, key }` on `flytbase/incident/{incidentId}/participant/{participantId}`.
 The server sends `{ kind: "snapshot" | "event" | "refused", ... }` on that topic.

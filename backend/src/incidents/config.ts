@@ -7,4 +7,6 @@ export const incidentConfig = {
   maxMessageLength: INCIDENT_LIMITS.messageText,
   /** clientId, idempotencyKey, pin and message ids, drone ids. */
   maxTokenLength: 100,
+  /** How often drone telemetry age is checked for the history. */
+  watchEveryMs: 500,
 };

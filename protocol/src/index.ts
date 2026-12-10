@@ -249,6 +249,10 @@ export const INCIDENT_LIMITS = {
   messageText: 500,
 };
 
+/** Telemetry this old or younger is live; up to staleMaxMs it is stale; older is lost. */
+export const FRESHNESS_LIMITS = { liveMaxMs: 3000, staleMaxMs: 10000 };
+export type DroneFreshness = 'live' | 'stale' | 'lost';
+
 export const PIN_CATEGORIES = ['hazard', 'casualty', 'access', 'info'] as const;
 export type PinCategory = (typeof PIN_CATEGORIES)[number];
 
@@ -295,6 +299,13 @@ export interface SendMessageRequest {
   droneId?: string;
 }
 
+/** GET /api/incidents/:id/events?afterSeq=N */
+export interface IncidentEventsResponse {
+  incident: Incident;
+  events: IncidentEvent[];
+  lastSeq: number;
+}
+
 interface IncidentEventBase {
   id: string;
   /** Per incident: starts at 1, increases by 1. */
@@ -313,6 +324,8 @@ export type IncidentEventBody =
   | { type: 'incident_ended'; payload: { endedAt: string } }
   | { type: 'pin_added'; payload: { pin: Pin } }
   | { type: 'message_sent'; payload: { message: ChatMessage } }
+  /** Recorded by the backend when the age of a drone's telemetry crosses a limit. */
+  | { type: 'drone_freshness'; payload: { droneId: string; freshness: DroneFreshness; lastDataAt: string } }
   /** Stands in for an event this participant may not see, so their seq has no gaps. */
   | { type: 'hidden'; payload: Record<string, never> };
 

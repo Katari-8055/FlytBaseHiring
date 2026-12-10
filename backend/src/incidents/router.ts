@@ -20,6 +20,16 @@ export function incidentRouter(store: IncidentStore): Router {
     '/:id',
     handle((req) => store.snapshot(req.params.id, store.viewerFor(req.params.id, req.get(PARTICIPANT_KEY_HEADER)))),
   );
+  r.get(
+    '/:id/events',
+    handle((req) =>
+      store.eventsAfter(
+        req.params.id,
+        req.query.afterSeq,
+        store.viewerFor(req.params.id, req.get(PARTICIPANT_KEY_HEADER)),
+      ),
+    ),
+  );
   r.post(
     '/:id/pins',
     handle((req) => ({ pin: store.addPin(req.params.id, req.body ?? {}, req.get(PARTICIPANT_KEY_HEADER)) })),

@@ -9,6 +9,7 @@ import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatPanel } from '../components/ChatPanel';
 import { PinList } from '../components/PinList';
 import { PinTools } from '../components/PinTools';
+import { ReviewPanel } from '../components/ReviewPanel';
 import { socketClient } from '../socket/socket-client';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { AlertToasts } from '../components/AlertToasts';
@@ -70,6 +71,7 @@ export function CockpitPage() {
         <ConnectionBanner />
         <PinTools />
         <ChatPanel />
+        <ReviewPanel />
       </main>
       <AlertToasts />
     </div>

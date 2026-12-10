@@ -83,6 +83,14 @@ describe('incident client', () => {
     expect(container.innerHTML).not.toContain(getClientId());
   });
 
+  it('says that a name is needed instead of leaving Join dead', async () => {
+    view();
+    fireEvent.click(await screen.findByTestId('incident-join'));
+    expect(screen.getByTestId('incident-name-hint')).toHaveTextContent('Type your name first');
+    expect(screen.getByTestId('incident-name-input')).toHaveFocus();
+    expect(joinRequests).toHaveLength(0);
+  });
+
   it('reuses the idempotency key when a failed join is tried again', async () => {
     const first = useIncidentStore.getState().join('i1', 'Asha');
     failJoin(new TypeError('network down'));

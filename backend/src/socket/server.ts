@@ -13,6 +13,8 @@ export interface SocketDeps {
   onSimStatus: (connected: boolean) => void;
   /** Set after construction so the controller can kick sockets through the hub. */
   faults?: () => FaultController | undefined;
+  /** Sees every message at the moment it is actually delivered (after drop and delay faults). */
+  onDelivered?: (msg: PublishMessage) => void;
   /** Checks the key for an incident topic and says what to send back to that one socket. */
   openIncidentTopic: (topic: string, key: unknown) => IncidentMessage;
 }
@@ -37,7 +39,10 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
     const f = faults();
     if (f?.shouldDrop(msg.topic)) return;
     if (!msg.topic.endsWith('/alerts')) deps.retained.set(msg.topic, msg.payload);
-    const emit = () => io.of('/').to(msg.topic).emit(msg.topic, msg.payload);
+    const emit = () => {
+      deps.onDelivered?.(msg);
+      io.of('/').to(msg.topic).emit(msg.topic, msg.payload);
+    };
     const delay = f?.delayFor() ?? 0;
     if (delay > 0) setTimeout(emit, delay);
     else emit();

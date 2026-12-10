@@ -5,7 +5,10 @@ import { config } from '../config';
 import { socketClient } from '../socket/socket-client';
 import { useIncidentStore } from './incident.store';
 
-/** Listens on this participant's private topic. A reconnect resubscribes and brings a fresh snapshot. */
+/**
+ * Listens on this participant's private topic. A reconnect resubscribes (fresh snapshot)
+ * and also asks for the events after the last one seen.
+ */
 export function useIncidentSubscription(): void {
   const session = useIncidentStore((s) => s.session);
 
@@ -17,4 +20,15 @@ export function useIncidentSubscription(): void {
       session.key,
     );
   }, [session]);
+
+  useEffect(() => {
+    let dropped = false;
+    return socketClient.onStatus((status) => {
+      if (status !== 'connected') dropped = true;
+      else if (dropped) {
+        dropped = false;
+        void useIncidentStore.getState().reconnected();
+      }
+    });
+  }, []);
 }

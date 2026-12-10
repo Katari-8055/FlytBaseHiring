@@ -72,3 +72,25 @@
 - People's locations are still not built.
 - A hidden event tells others that a private message was sent and when (not who or what).
 - The incident panels make the left column scroll on a laptop screen.
+
+## 1D: history, late join, review, recovery
+
+**Built**
+- `GET /:id/events?afterSeq=N`, filtered per person.
+- Ordered, de-duplicated delivery with refetch on a gap and after every reconnect; lost pins and messages are resent with the same id.
+- connected / reconnecting / disconnected and "catching up" in the incident panel.
+- Past incidents and a read-only review timeline, including drone STALE / LOST / LIVE entries.
+
+**Reported by trying it, and fixed**
+- In a second browser, Join did nothing: it was disabled while the name box was empty, with no explanation. Clicking it now says what is missing. Earlier automated checks always typed a name first, so they never saw it.
+
+**Checked**
+- `npm run typecheck` and `npm test`: pass (110 tests).
+- Isolated copy on spare ports, three headless Chrome users: 18 checks pass, including late join, socket refuse, three kicks, automatic resend, one drone dropped and recorded, review order and privacy, real backend restart.
+- Docker (`docker compose up --build`): the 17 pins-and-chat checks pass.
+- Not checked: video together with the 1D steps; two different physical devices.
+
+**Open**
+- People's locations are still not built.
+- Events are never trimmed; a very flaky drone would add many history entries.
+- `docs/manual-tests.md` lists the manual checks for 1A to 1D.

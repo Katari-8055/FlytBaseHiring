@@ -159,6 +159,7 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .incident-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .field { width: 100%; min-width: 0; padding: 6px 8px; font: inherit; font-size: 12px; color: var(--text-1); background: var(--bg-level-2); border: 1px solid var(--outline-primary); border-radius: 6px; }
 .incident-error { margin: 0; font-size: 12px; color: var(--error-50); }
+.field[aria-invalid='true'] { border-color: var(--error-30); }
 
 /* Freshness */
 .fresh-live { background: var(--success-container); color: var(--success-50); }
@@ -166,6 +167,18 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .fresh-lost { background: var(--error-container); color: var(--error-50); }
 .device-name, .device-sub { white-space: nowrap; }
 .device-main { min-width: max-content; }
+
+/* Connection state and review */
+.conn-connected { background: var(--success-container); color: var(--success-50); }
+.conn-reconnecting { background: var(--caution-container); color: var(--caution-30); }
+.conn-disconnected { background: var(--error-container); color: var(--error-50); }
+.past-list { max-height: 160px; overflow: auto; margin-top: 4px; }
+.review-panel { position: absolute; inset: 12px; z-index: 8; display: flex; flex-direction: column; gap: 8px; padding: 12px; font-size: 12px; background: var(--bg-level-1); border: 1px solid var(--outline-secondary); border-radius: 8px; }
+.review-panel p { margin: 0; }
+.review-list { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.review-list li { display: flex; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--outline-primary); }
+.review-list time { flex-shrink: 0; }
+.review-list span { overflow-wrap: anywhere; min-width: 0; }
 
 /* Pins and chat */
 .pin-panel { flex-shrink: 0; }

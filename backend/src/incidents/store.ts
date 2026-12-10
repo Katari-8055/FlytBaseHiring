@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   CreateIncidentRequest,
   CreatePinRequest,
+  IncidentEventsResponse,
   Pin,
   PinCategory,
   SendMessageRequest,
@@ -17,6 +18,7 @@ import type {
   JoinIncidentResponse,
   Participant,
 } from '@cockpit/protocol';
+import type { DroneReading } from './watcher.js';
 import { incidentConfig } from './config.js';
 import { canReadMessage, eventFor } from './visibility.js';
 
@@ -40,6 +42,8 @@ interface IncidentRecord {
   secrets: Map<string, { key: string; clientId: string }>;
   /** idempotencyKey -> participant id. */
   joinRequests: Map<string, string>;
+  /** Last freshness recorded per drone; a drone not listed counts as live. */
+  drones: Map<string, DroneReading['freshness']>;
 }
 
 export interface IncidentStoreOptions {
@@ -101,6 +105,7 @@ export class IncidentStore {
       nextSeq: 1,
       secrets: new Map(),
       joinRequests: new Map(),
+      drones: new Map(),
     };
     this.records.set(incident.id, record);
     if (requestKey) this.createRequests.set(requestKey, incident.id);
@@ -125,10 +130,39 @@ export class IncidentStore {
     };
   }
 
-  /** Whose key is this? null if it belongs to nobody currently inside. */
+  /** Events with seq above `afterSeq`; what this viewer may not read arrives as `hidden`. */
+  eventsAfter(incidentId: string, afterSeq: unknown, viewerId: string | null): IncidentEventsResponse {
+    const r = this.record(incidentId);
+    const after = afterSeq === undefined ? 0 : Number(afterSeq);
+    if (!Number.isInteger(after) || after < 0) throw new IncidentError(400, 'afterSeq must be a whole number, 0 or more');
+    return {
+      incident: { ...r.incident },
+      events: r.events.filter((e) => e.seq > after).map((e) => eventFor(e, viewerId)),
+      lastSeq: r.nextSeq - 1,
+    };
+  }
+
+  /**
+   * Whose key is this, for reading? While the incident runs you must still be inside.
+   * Once it has ended, anyone who took part may review it with their last key.
+   */
   viewerFor(incidentId: string, key: unknown): string | null {
     const r = this.records.get(incidentId);
-    return r?.participants.find((p) => this.keyMatches(r, p.id, key))?.id ?? null;
+    if (!r || typeof key !== 'string') return null;
+    const ended = r.incident.status === 'ended';
+    return r.participants.find((p) => (ended || !p.leftAt) && r.secrets.get(p.id)?.key === key)?.id ?? null;
+  }
+
+  /** Writes a history event for each active incident where a drone's freshness has changed. */
+  noteDrones(readings: DroneReading[]): void {
+    for (const r of this.records.values()) {
+      if (r.incident.status !== 'active') continue;
+      for (const { droneId, freshness, lastDataAt } of readings) {
+        if ((r.drones.get(droneId) ?? 'live') === freshness) continue;
+        r.drones.set(droneId, freshness);
+        this.addEvent(r, null, 'System', { type: 'drone_freshness', payload: { droneId, freshness, lastDataAt } });
+      }
+    }
   }
 
   addPin(incidentId: string, body: Partial<CreatePinRequest>, key: unknown): Pin {

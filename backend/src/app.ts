@@ -7,7 +7,9 @@ import { parseParticipantTopic, participantTopic } from '@cockpit/protocol';
 import type { Command, CommandAck, IncidentMessage } from '@cockpit/protocol';
 import { incidentErrors, incidentRouter } from './incidents/router.js';
 import { IncidentStore } from './incidents/store.js';
+import { incidentConfig } from './incidents/config.js';
 import { eventFor } from './incidents/visibility.js';
+import { DroneWatcher } from './incidents/watcher.js';
 import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
 import { SimClient } from './control/sim-client.js';
@@ -49,6 +51,12 @@ export function createApp(opts: AppOptions) {
     },
   });
 
+  // Records in the history when a drone's telemetry stops being current.
+  const watcher = new DroneWatcher(opts.orgId);
+  const watching = setInterval(() => incidents.noteDrones(watcher.readings(Date.now())), incidentConfig.watchEveryMs);
+  httpServer.on('close', () => clearInterval(watching));
+  watching.unref();
+
   const openIncidentTopic = (t: string, key: unknown): IncidentMessage => {
     const parsed = parseParticipantTopic(t);
     if (!parsed || parsed.orgId !== opts.orgId) return { kind: 'refused', reason: 'bad_key' };
@@ -59,6 +67,7 @@ export function createApp(opts: AppOptions) {
 
   const hub = attachSocket(httpServer, {
     openIncidentTopic,
+    onDelivered: (msg) => watcher.observe(msg.topic, msg.payload),
     simSharedSecret: opts.simSharedSecret,
     corsOrigin: opts.corsOrigin,
     retained,

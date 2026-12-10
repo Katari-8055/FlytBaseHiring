@@ -217,3 +217,112 @@ export interface ActiveFault {
   until: number | null;
   value?: number;
 }
+
+// ---------------------------------------------------------------------------
+// Incidents
+// ---------------------------------------------------------------------------
+
+export type IncidentStatus = 'active' | 'ended';
+
+export interface Incident {
+  id: string;
+  title: string;
+  status: IncidentStatus;
+  /** ISO time. */
+  createdAt: string;
+  endedAt: string | null;
+  createdByName: string;
+}
+
+/** What everyone may know about a person. The secret key and clientId are never in here. */
+export interface Participant {
+  id: string;
+  name: string;
+  joinedAt: string;
+  leftAt: string | null;
+}
+
+interface IncidentEventBase {
+  id: string;
+  /** Per incident: starts at 1, increases by 1. */
+  seq: number;
+  /** Participant id, or null when the actor is not a participant (starting an incident). */
+  actorId: string | null;
+  actorName: string;
+  /** ISO time. */
+  at: string;
+}
+
+export type IncidentEventBody =
+  | { type: 'incident_started'; payload: { title: string } }
+  | { type: 'participant_joined'; payload: { participant: Participant } }
+  | { type: 'participant_left'; payload: { participantId: string } }
+  | { type: 'incident_ended'; payload: { endedAt: string } };
+
+export type IncidentEvent = IncidentEventBase & IncidentEventBody;
+
+export interface IncidentSnapshot {
+  incident: Incident;
+  /** Includes people who left (leftAt set). */
+  participants: Participant[];
+  events: IncidentEvent[];
+  lastSeq: number;
+}
+
+export interface IncidentSummary extends Incident {
+  participantCount: number;
+}
+
+export type IncidentRefusal = 'unknown_incident' | 'bad_key';
+
+/** What the server sends on a participant's private topic. */
+export type IncidentMessage =
+  | { kind: 'snapshot'; snapshot: IncidentSnapshot }
+  | { kind: 'event'; event: IncidentEvent }
+  | { kind: 'refused'; reason: IncidentRefusal };
+
+export interface CreateIncidentRequest {
+  title: string;
+  createdByName: string;
+  idempotencyKey?: string;
+}
+
+export interface JoinIncidentRequest {
+  name: string;
+  /** One per browser tab. Secret: it can fetch back this participant's key. */
+  clientId: string;
+  idempotencyKey: string;
+}
+
+export interface JoinIncidentResponse {
+  participant: Participant;
+  /** Secret. Proves who is acting; sent in PARTICIPANT_KEY_HEADER and in Subscribe. */
+  key: string;
+}
+
+export interface ParticipantActionRequest {
+  participantId: string;
+}
+
+export const PARTICIPANT_KEY_HEADER = 'x-participant-key';
+
+export interface SubscribeMessage {
+  topic: string;
+  /** Only for participant topics. */
+  key?: string;
+}
+
+export function participantTopic(orgId: string, incidentId: string, participantId: string): string {
+  return `${orgId}/incident/${incidentId}/participant/${participantId}`;
+}
+
+/** True for any topic in the incident space; these always need a key check. */
+export function isIncidentTopic(t: string): boolean {
+  return t.split('/')[1] === 'incident';
+}
+
+export function parseParticipantTopic(t: string): { orgId: string; incidentId: string; participantId: string } | null {
+  const parts = t.split('/');
+  if (parts.length !== 5 || parts[1] !== 'incident' || parts[3] !== 'participant') return null;
+  return { orgId: parts[0], incidentId: parts[2], participantId: parts[4] };
+}

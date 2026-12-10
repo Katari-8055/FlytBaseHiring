@@ -17,6 +17,21 @@ export const TESTIDS = {
   videoPlayer: 'video-player',
   videoState: 'video-state',
   alertToast: 'alert-toast',
+  incidentBar: 'incident-bar',
+  incidentName: 'incident-name-input',
+  incidentTitle: 'incident-title-input',
+  incidentStart: 'incident-start',
+  incidentList: 'incident-list',
+  incidentItem: 'incident-item',
+  incidentJoin: 'incident-join',
+  incidentCurrentTitle: 'incident-title',
+  incidentStatus: 'incident-status',
+  incidentLeave: 'incident-leave',
+  incidentEnd: 'incident-end',
+  incidentClose: 'incident-close',
+  incidentError: 'incident-error',
+  participantList: 'participant-list',
+  participantRow: 'participant-row',
 } as const;
 
 export const deviceRowTestId = (id: string) => `device-row-${id}`;

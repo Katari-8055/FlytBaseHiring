@@ -4,16 +4,19 @@ The product requirements document could not be opened. These are our own choices
 
 ## Incidents and people
 
-- Assumption: joining needs only a name, and duplicate names are allowed, because the PDF permits name-only join and ids tell people apart, change it in `backend/src/incidents/store.ts` (planned).
-- Assumption: starting an incident also joins the starter, because they are responding to it, change it in `backend/src/incidents/router.ts` (planned).
-- Assumption: several incidents can be active at once, because it is simple and keeps test runs separate, change it in `backend/src/incidents/config.ts` (planned).
-- Assumption: every incident shows all simulator drones, because the kit has no way to assign drones, change it in `frontend/src/pages/IncidentPage.tsx` (planned).
-- Assumption: any current participant can end an incident, because there are no roles, change it in `canEndIncident()` in `backend/src/incidents/store.ts` (planned).
-- Assumption: an ended incident is read-only and cannot be reopened or joined, because the record must not change, change it in `backend/src/incidents/store.ts` (planned).
-- Assumption: leaving ends your key, and joining again makes a new participant, because it is the simplest rule, change it in `backend/src/incidents/store.ts` (planned).
-- Assumption: a participant is shown as disconnected after 5 s without a socket, because short blips should not flicker the list, change it in `backend/src/incidents/config.ts` (planned).
-- Assumption: a person's location comes from the browser's geolocation and is optional, because the PDF allows mocked locations and a refusal must not block joining, change it in `frontend/src/incident/session.ts` (planned).
-- Assumption: refreshing the tab keeps you in the incident, and a new tab is a new person, because the key lives in `sessionStorage`, change it in `frontend/src/incident/session.ts` (planned).
+- Assumption: joining needs only a name, and duplicate names are allowed, because the PDF permits name-only join and ids tell people apart, change it in `backend/src/incidents/store.ts`.
+- Assumption: the Start button also joins the starter, because they are responding to it, change it in `start` in `frontend/src/incident/incident.store.ts`.
+- Assumption: the `incident_started` event has `actorId: null` and the creator's name, because the creator is not a participant yet, change it in `create()` in `backend/src/incidents/store.ts`.
+- Assumption: several incidents can be active at once, because it is simple and keeps test runs separate, change it in `create()` in `backend/src/incidents/store.ts`.
+- Assumption: titles are limited to 80 characters and names to 40, because the panel is narrow, change it in `backend/src/incidents/config.ts`.
+- Assumption: every incident shows all simulator drones, because the kit has no way to assign drones, change it in `frontend/src/pages/CockpitPage.tsx`.
+- Assumption: any current participant can end an incident, because there are no roles, change it in `end()` in `backend/src/incidents/store.ts`.
+- Assumption: an ended incident rejects every action, including leave, and the screen offers Close instead, because the record must not change, change it in `activeRecord()` in `backend/src/incidents/store.ts`.
+- Assumption: leaving ends your key, and joining again makes a new participant, because it is the simplest rule, change it in `backend/src/incidents/store.ts`.
+- Assumption: closing a tab does not remove you from the participant list, because only Leave creates a "left" event, change it in `backend/src/incidents/store.ts`.
+- Assumption: the list of incidents refreshes every 2 s and a request fails after 10 s, because that is quick enough without new socket topics, change it in `frontend/src/incident/config.ts`.
+- Assumption: a person's location (not built yet) would come from the browser's geolocation and be optional, because the PDF allows mocked locations, change it in `frontend/src/incident/session.ts`.
+- Assumption: refreshing a tab keeps you in the incident and a newly opened tab is a new person ("Duplicate tab" copies the session and is the same person), because the key lives in `sessionStorage`, change it in `frontend/src/incident/session.ts`.
 
 ## Drones and freshness
 

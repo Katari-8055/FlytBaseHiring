@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
-import { CLIENT_EVENTS, SIM_EVENTS } from '@cockpit/protocol';
-import type { Command, CommandAck, PublishMessage } from '@cockpit/protocol';
+import { CLIENT_EVENTS, SIM_EVENTS, isIncidentTopic } from '@cockpit/protocol';
+import type { Command, CommandAck, IncidentMessage, PublishMessage, SubscribeMessage } from '@cockpit/protocol';
 import type { RetainedStore } from './retained.js';
 import type { FaultController } from '../control/faults.js';
 
@@ -13,11 +13,16 @@ export interface SocketDeps {
   onSimStatus: (connected: boolean) => void;
   /** Set after construction so the controller can kick sockets through the hub. */
   faults?: () => FaultController | undefined;
+  /** Checks the key for an incident topic and says what to send back to that one socket. */
+  openIncidentTopic: (topic: string, key: unknown) => IncidentMessage;
 }
 
 export interface SocketHub {
   io: Server;
   publish: (msg: PublishMessage) => void;
+  /** Direct send to an incident topic: never retained, and telemetry faults do not apply. */
+  sendPrivate: (topic: string, message: IncidentMessage) => void;
+  closePrivate: (topic: string) => void;
   kickClients: () => void;
   kickSimulator: () => void;
 }
@@ -44,8 +49,15 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
   });
 
   io.of('/').on('connection', (socket) => {
-    socket.on(CLIENT_EVENTS.SUBSCRIBE, ({ topic }: { topic: string }) => {
+    socket.on(CLIENT_EVENTS.SUBSCRIBE, (msg: SubscribeMessage) => {
+      const topic = msg?.topic;
       if (typeof topic !== 'string') return;
+      if (isIncidentTopic(topic)) {
+        const reply = deps.openIncidentTopic(topic, msg.key);
+        if (reply.kind !== 'refused') socket.join(topic);
+        socket.emit(topic, reply);
+        return;
+      }
       socket.join(topic);
       const last = deps.retained.get(topic);
       if (last !== undefined) socket.emit(topic, last);
@@ -81,6 +93,8 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
   return {
     io,
     publish,
+    sendPrivate: (topic, message) => void io.of('/').to(topic).emit(topic, message),
+    closePrivate: (topic) => io.of('/').socketsLeave(topic),
     kickClients: () => io.of('/').disconnectSockets(true),
     kickSimulator: () => sim.disconnectSockets(true),
   };

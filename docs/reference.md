@@ -115,3 +115,20 @@ The cockpit talks to the backend the same way the real FlytBase Cockpit does:
 
 Rules that keep it simple: the services only share `protocol/`, each service has
 its own Dockerfile and README, and nothing persists between restarts.
+
+## Incidents API
+
+Plain JSON under `http://localhost:4000/api/incidents`. Errors are `{ error }`.
+`leave` and `end` also need the participant's secret key in the `x-participant-key` header.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/` | | `{ incidents }` |
+| POST | `/` | `{ title, createdByName, idempotencyKey? }` | `{ incident }` |
+| GET | `/:id` | | `{ incident, participants, events, lastSeq }` |
+| POST | `/:id/join` | `{ name, clientId, idempotencyKey }` | `{ participant, key }` |
+| POST | `/:id/leave` | `{ participantId }` | `{ ok }` |
+| POST | `/:id/end` | `{ participantId }` | `{ incident }` |
+
+Live updates: `Subscribe { topic, key }` on `flytbase/incident/{incidentId}/participant/{participantId}`.
+The server sends `{ kind: "snapshot" | "event" | "refused", ... }` on that topic.

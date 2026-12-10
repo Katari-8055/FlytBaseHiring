@@ -8,6 +8,8 @@ import { socketClient } from '../socket/socket-client';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { AlertToasts } from '../components/AlertToasts';
 import { DeviceList } from '../components/DeviceList';
+import { IncidentBar } from '../components/IncidentBar';
+import { ParticipantList } from '../components/ParticipantList';
 import { SocketBadge } from '../components/SocketBadge';
 import { TelemetryPanel } from '../components/TelemetryPanel';
 import { VideoTile } from '../components/VideoTile';
@@ -48,6 +50,8 @@ export function CockpitPage() {
         </div>
       </header>
       <aside className="cockpit-left">
+        <IncidentBar />
+        <ParticipantList />
         <DeviceList />
         <TelemetryPanel />
       </aside>

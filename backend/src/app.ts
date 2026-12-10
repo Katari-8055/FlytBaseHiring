@@ -3,7 +3,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
-import type { Command, CommandAck } from '@cockpit/protocol';
+import { parseParticipantTopic, participantTopic } from '@cockpit/protocol';
+import type { Command, CommandAck, IncidentMessage } from '@cockpit/protocol';
+import { incidentErrors, incidentRouter } from './incidents/router.js';
+import { IncidentStore } from './incidents/store.js';
 import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
 import { SimClient } from './control/sim-client.js';
@@ -33,7 +36,25 @@ export function createApp(opts: AppOptions) {
   let simConnected = false;
   let faults: FaultController | undefined;
 
+  const incidents = new IncidentStore({
+    // Everyone still inside gets the event on their own topic; someone who left is cut off.
+    onEvent: (incidentId, event, presentIds) => {
+      for (const id of presentIds) hub.sendPrivate(participantTopic(opts.orgId, incidentId, id), { kind: 'event', event });
+      if (event.type === 'participant_left') {
+        hub.closePrivate(participantTopic(opts.orgId, incidentId, event.payload.participantId));
+      }
+    },
+  });
+
+  const openIncidentTopic = (t: string, key: unknown): IncidentMessage => {
+    const parsed = parseParticipantTopic(t);
+    if (!parsed || parsed.orgId !== opts.orgId) return { kind: 'refused', reason: 'bad_key' };
+    const reason = incidents.checkSubscribe(parsed.incidentId, parsed.participantId, key);
+    return reason ? { kind: 'refused', reason } : { kind: 'snapshot', snapshot: incidents.snapshot(parsed.incidentId) };
+  };
+
   const hub = attachSocket(httpServer, {
+    openIncidentTopic,
     simSharedSecret: opts.simSharedSecret,
     corsOrigin: opts.corsOrigin,
     retained,
@@ -92,6 +113,8 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/control', controlRouter(sim, video, faults));
+  app.use('/api/incidents', incidentRouter(incidents));
+  app.use('/api/incidents', incidentErrors);
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
   app.use('/dashboard', express.static(publicDir));

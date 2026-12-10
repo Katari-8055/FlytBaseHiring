@@ -401,4 +401,10 @@ export function parseParticipantTopic(t: string): { orgId: string; incidentId: s
 }
 
 /** Switchable test defects (BUGS="a,b"). None are on by default. */
-export type BugName = 'double_join' | 'early_success';
+export type BugName =
+  | 'double_join'
+  | 'early_success'
+  | 'wrong_drone_data'
+  | 'video_mismatch'
+  | 'frozen_live'
+  | 'stale_looks_live';

@@ -33,3 +33,32 @@ list to behave wrongly, so those files contain it. Nothing on screen, in the API
 - **Bug:** the message is listed as "sent" and the pin appears on the map at once; errors are thrown away.
 - **Signature:** block or stop the backend, send a message or save a pin → it looks saved. Others never get it, and it is gone after a refresh.
 - **Where:** `post` and its helper `showAsSaved` in `frontend/src/incident/incident.store.ts`.
+
+## wrong_drone_data (level 2)
+
+- **Expected:** after selecting another drone, every value in the panel belongs to that drone.
+- **Bug:** heading and ID change; dock, position, numbers, freshness and "All telemetry" stay with the drone selected before.
+- **Signature:** select Drone 2 → heading "Drone 2" but dock "Dock 1", position not matching Drone 2's map marker.
+- **Where:** `frontend/src/components/TelemetryPanel.tsx`.
+
+## video_mismatch (level 2)
+
+- **Expected:** selecting a drone starts that drone's stream.
+- **Bug:** the label changes, the player is never restarted, so the first drone's picture keeps playing.
+- **Signature:** the title says Drone 2, the picture is Drone 1's clip; no new `/drone-2/whep` request.
+- **Where:** `VideoTile` in `frontend/src/components/VideoTile.tsx`.
+
+## frozen_live (level 2)
+
+- **Expected:** a stopped picture reads "frozen" or "reconnecting", with a "Not live" cover.
+- **Bug:** after the first frame, the badge stays "live" and no cover appears.
+- **Signature:** control panel → freeze video: no new frames (the picture sticks or goes black) but it says "live".
+- **Where:** `videoStatus` in `frontend/src/incident/freshness.ts`.
+
+## stale_looks_live (level 2)
+
+- **Expected:** a silent drone turns STALE after 3 s and LOST after 10 s, in the list, panel and map.
+- **Bug:** the age of the data is ignored once something has arrived.
+- **Signature:** drop one drone's telemetry → it stays LIVE with a normal marker, while "updated N s ago" keeps growing.
+  The incident history (written by the backend) still records STALE and LOST.
+- **Where:** `freshnessOf` in `frontend/src/incident/freshness.ts`.

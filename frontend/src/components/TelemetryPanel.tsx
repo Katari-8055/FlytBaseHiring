@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { bug } from '../bugs';
 import { useClock } from '../incident/clock';
 import { agoText } from '../incident/freshness';
 import { useIncidentStore } from '../incident/incident.store';
@@ -29,9 +31,19 @@ export function TelemetryPanel() {
 
   const device = devices.find((d) => d.id === selected);
   const droneId = device?.type === 'drone' ? device.id : device?.droneId;
-  const view = droneId ? viewOf(droneId) : null;
-  const drone = droneId ? data[droneId] : undefined;
-  const dockId = devices.find((d) => d.id === droneId)?.dockId;
+  const looked = useRef<{ now?: string; before?: string }>({});
+  if (droneId !== looked.current.now) looked.current = { before: looked.current.now, now: droneId };
+
+  let dataId = droneId;
+  let view = droneId ? viewOf(droneId) : null;
+  // BUG wrong_drone_data: after a switch, the new drone's heading sits over the previous drone's data.
+  const old = bug('wrong_drone_data') && looked.current.before ? viewOf(looked.current.before) : null;
+  if (view && old) {
+    dataId = old.id;
+    view = { ...old, id: view.id, name: view.name };
+  }
+  const drone = dataId ? data[dataId] : undefined;
+  const dockId = devices.find((d) => d.id === dataId)?.dockId;
   const wind = dockId ? data[dockId]?.dock?.weather?.wind : undefined;
   const pos = drone?.global_position;
   const status = view?.flightStatus ?? 'unknown';

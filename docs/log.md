@@ -109,3 +109,17 @@
 
 **Open**
 - A client that fetches the frontend's own files can read the active flags. Unavoidable for bugs that run in the browser.
+
+## Part 2, group L2: switchable bugs
+
+**Built**
+- Four level 2 bugs, all in the frontend, one branch each. Details in `docs/bugs.md`.
+
+**Found while checking**
+- The first `frozen_live` passed its unit test but did nothing in the real app: a video freeze makes the player
+  retry ("reconnecting"), not just "frozen". The branch now covers both.
+
+**Checked**
+- `npm run typecheck` and `npm test`: pass (119 tests).
+- Docker stack, headless Chrome: no flag shows normal behaviour; each of the four flags shows only its own bug.
+- No flags: six drone switches all reach live video (slowest 11.6 s, right after a restart).

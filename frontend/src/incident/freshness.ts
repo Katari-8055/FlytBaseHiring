@@ -1,3 +1,4 @@
+import { bug } from '../bugs';
 import { freshnessConfig as cfg } from './freshness.config';
 
 export type Freshness = 'live' | 'stale' | 'lost';
@@ -5,6 +6,8 @@ export type VideoStatus = 'off' | 'loading' | 'live' | 'frozen' | 'reconnecting'
 
 /** `ageMs` null = nothing ever received. Without a server connection nothing is live. */
 export function freshnessOf(ageMs: number | null, connected: boolean): Freshness {
+  // BUG stale_looks_live: once a drone has sent anything, the age of its data is ignored.
+  if (bug('stale_looks_live') && ageMs !== null) return connected ? 'live' : 'stale';
   if (ageMs === null || ageMs > cfg.staleMaxMs) return 'lost';
   if (ageMs > cfg.liveMaxMs || !connected) return 'stale';
   return 'live';
@@ -21,6 +24,8 @@ export interface VideoInput {
 
 export function videoStatus({ enabled, reconnecting, frameAgeMs, connected }: VideoInput): VideoStatus {
   if (!enabled) return 'off';
+  // BUG frozen_live: once a picture has appeared, a stuck one still counts as live.
+  if (bug('frozen_live') && connected && frameAgeMs !== null) return 'live';
   if (!connected || reconnecting) return 'reconnecting';
   if (frameAgeMs === null) return 'loading';
   return frameAgeMs > cfg.video.frozenAfterMs ? 'frozen' : 'live';

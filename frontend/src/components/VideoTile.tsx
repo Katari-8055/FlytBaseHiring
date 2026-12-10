@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { bug } from '../bugs';
 import { useClock } from '../incident/clock';
 import { videoFreshness, videoStatus } from '../incident/freshness';
 import { freshnessConfig } from '../incident/freshness.config';
@@ -92,6 +93,11 @@ export function VideoTile() {
   const video = useTelemetryStore((s) => (droneId ? s.data[droneId]?.video : undefined));
   const url = video?.enabled === true && video.url ? video.url : null;
   const name = devices.find((d) => d.id === droneId)?.name;
+  const firstUrl = useRef<string | null>(null);
+  firstUrl.current ??= url;
+
+  // BUG video_mismatch: the label follows the selection, but the player is never restarted.
+  if (bug('video_mismatch')) return <VideoFeed key="stuck" droneId={droneId} name={name} url={firstUrl.current} />;
 
   return <VideoFeed key={`${droneId}|${url}`} droneId={droneId} name={name} url={url} />;
 }

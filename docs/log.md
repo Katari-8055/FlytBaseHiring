@@ -140,3 +140,23 @@
 - Test browsers had map imagery blocked, and later smaller windows, because this laptop reached 100% CPU.
 - No flags, final code: the L1, L2, L3 and pins-and-chat browser checks pass. The L1 script timed out once waiting for
   the pin form (a map click that did not register) and passed in full on the rerun.
+
+## Part 3, T2: testing system (in progress)
+
+**Built**
+- `tester/`: 26 scenarios, `npm run qa` / `npm run qa:quick`.
+
+**Product bugs found and fixed**
+- Phone and tablet: chat and video covered the map's 2D/3D buttons.
+- Drones could not be selected from the keyboard.
+- "All telemetry": long field names squeezed values into one letter per line (seen by hand; the tester now checks for it).
+
+**Checked**
+- Healthy app: L1 (8), L2 (8) and L3-01 to L3-05 passed in a quick run that was then stopped; L3-06 to L3-09 and the
+  10 minute session have not been run to completion.
+- With `pin_twice` on, L3-01 fails and names the doubled pin; with it off, L3-01 passes. The failing run takes about
+  7 minutes on this laptop.
+
+**Environment**
+- With the internet down, `npm ci` inside Docker crashed ("Exit handler never called") yet left an image without its
+  tools. Backend and simulator run with Node on the host until images can be rebuilt.

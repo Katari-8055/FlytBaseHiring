@@ -109,6 +109,17 @@ export const level1: Scenario[] = [
         t.check(`${name}: floating panels do not overlap`, crossed.length === 0, 'no overlap', crossed);
         const sideways = await ravi.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         t.check(`${name}: no sideways scrolling`, sideways <= 1, '0 px', `${sideways} px`);
+        const squeezed = await ravi.page.evaluate(() =>
+          Array.from(document.querySelectorAll<HTMLElement>('body *'))
+            .filter((el) => el.children.length === 0 && el.offsetParent !== null && (el.textContent?.trim().length ?? 0) >= 4)
+            .flatMap((el) => {
+              const r = el.getBoundingClientRect();
+              const size = Number.parseFloat(getComputedStyle(el).fontSize);
+              // Narrower than a couple of letters yet several lines tall: one letter per line.
+              return r.width > 0 && r.width < size * 2.5 && r.height > size * 3.5 ? [`"${el.textContent!.trim().slice(0, 30)}" ${Math.round(r.width)} px wide`] : [];
+            }),
+        );
+        t.check(`${name}: no text is squeezed into an unreadable column`, squeezed.length === 0, 'readable text', squeezed.slice(0, 5));
         t.attach(`layout-${name}.png`, await ravi.page.screenshot());
       }
     },

@@ -205,7 +205,7 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .message-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .drone-panel { flex-shrink: 0; }
 .drone-freshness { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
-.drone-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0 0 8px; font-size: 12px; }
+.drone-facts { display: grid; grid-template-columns: minmax(0, auto) minmax(40%, 1fr); gap: 2px 10px; margin: 0 0 8px; font-size: 12px; }
 .drone-facts dt { color: var(--text-2); overflow-wrap: anywhere; }
 .drone-facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .drone-field { display: contents; }

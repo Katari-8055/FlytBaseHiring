@@ -103,6 +103,9 @@ export function createApp(opts: AppOptions) {
     });
   });
 
+  // Lets browsers measure data age on the server's clock instead of their own.
+  app.get('/api/time', (_req, res) => res.json({ now: Date.now() }));
+
   app.get('/api/devices', async (_req, res) => {
     try {
       const devices = await sim.devices();

@@ -32,6 +32,20 @@ export const TESTIDS = {
   incidentError: 'incident-error',
   participantList: 'participant-list',
   participantRow: 'participant-row',
+  dronePanel: 'drone-panel',
+  droneFreshness: 'drone-freshness',
+  droneUpdated: 'drone-updated',
+  droneId: 'drone-id',
+  droneDock: 'drone-dock',
+  dronePosition: 'drone-position',
+  dronePositionAt: 'drone-position-at',
+  droneFields: 'drone-fields',
+  droneField: 'drone-field',
+  videoTile: 'video-tile',
+  videoOverlay: 'video-overlay',
+  mapEntities: 'map-entities',
+  mapEntity: 'map-entity',
+  connectionBanner: 'connection-banner',
 } as const;
 
 export const deviceRowTestId = (id: string) => `device-row-${id}`;

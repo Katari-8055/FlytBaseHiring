@@ -1,56 +1,99 @@
+import { useClock } from '../incident/clock';
+import { agoText } from '../incident/freshness';
+import { useDroneViews } from '../incident/useDroneView';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
 
 const WIND_DIRS = ['N/A', 'calm', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
-function fmt(v: number | undefined, unit: string, digits = 1): string {
-  return v === undefined || Number.isNaN(v) ? '—' : `${v.toFixed(digits)} ${unit}`;
+function fmt(v: unknown, unit: string, digits = 1): string {
+  return typeof v !== 'number' || !Number.isFinite(v) ? '—' : `${v.toFixed(digits)} ${unit}`;
 }
 
-function windLabel(dir: number | undefined): string {
-  if (dir === undefined) return '';
-  return WIND_DIRS[dir + 1] ?? '';
+function windLabel(dir: unknown): string {
+  return typeof dir === 'number' ? (WIND_DIRS[dir + 1] ?? '') : '';
 }
 
+/** Everything about the selected drone. All of it comes from that one drone's data. */
 export function TelemetryPanel() {
   const selected = useTelemetryStore((s) => s.selectedDeviceId);
   const devices = useTelemetryStore((s) => s.devices);
   const data = useTelemetryStore((s) => s.data);
+  const connected = useClock((s) => s.status === 'connected');
+  const viewOf = useDroneViews();
 
   const device = devices.find((d) => d.id === selected);
   const droneId = device?.type === 'drone' ? device.id : device?.droneId;
-  const dockId = device?.type === 'dock' ? device.id : device?.dockId;
+  const view = droneId ? viewOf(droneId) : null;
   const drone = droneId ? data[droneId] : undefined;
-  const dock = dockId ? data[dockId]?.dock : undefined;
+  const dockId = devices.find((d) => d.id === droneId)?.dockId;
+  const wind = dockId ? data[dockId]?.dock?.weather?.wind : undefined;
   const pos = drone?.global_position;
-  const wind = dock?.weather.wind;
-  const status = drone?.flight_status?.flight_status ?? 'unknown';
+  const status = view?.flightStatus ?? 'unknown';
 
   const rows: Array<{ label: string; value: string; testid: string }> = [
     { label: 'Battery', value: fmt(drone?.battery?.percent, '%', 0), testid: TESTIDS.telemetryBattery },
-    { label: 'Altitude RLT', value: fmt(pos?.position.height, 'm'), testid: TESTIDS.telemetryAltRlt },
-    { label: 'Altitude AGL', value: fmt(pos?.position.height, 'm'), testid: TESTIDS.telemetryAltAgl },
-    { label: 'Altitude ASL', value: fmt(pos?.position.elevation, 'm'), testid: TESTIDS.telemetryAltAsl },
-    { label: 'H-Speed', value: fmt(pos?.speed.horizontal, 'm/s'), testid: TESTIDS.telemetryHSpeed },
-    { label: 'V-Speed', value: fmt(pos?.speed.vertical, 'm/s'), testid: TESTIDS.telemetryVSpeed },
+    { label: 'Altitude RLT', value: fmt(pos?.position?.height, 'm'), testid: TESTIDS.telemetryAltRlt },
+    { label: 'Altitude AGL', value: fmt(pos?.position?.height, 'm'), testid: TESTIDS.telemetryAltAgl },
+    { label: 'Altitude ASL', value: fmt(pos?.position?.elevation, 'm'), testid: TESTIDS.telemetryAltAsl },
+    { label: 'H-Speed', value: fmt(pos?.speed?.horizontal, 'm/s'), testid: TESTIDS.telemetryHSpeed },
+    { label: 'V-Speed', value: fmt(pos?.speed?.vertical, 'm/s'), testid: TESTIDS.telemetryVSpeed },
     { label: 'Heading', value: fmt(drone?.attitude?.yaw, '°', 0), testid: TESTIDS.telemetryHeading },
     {
       label: 'Wind',
-      value: wind ? `${windLabel(wind.direction)} ${wind.speed.toFixed(1)} m/s` : '—',
+      value: typeof wind?.speed === 'number' ? `${windLabel(wind.direction)} ${wind.speed.toFixed(1)} m/s` : '—',
       testid: TESTIDS.telemetryWind,
     },
-    { label: 'Dist. from home', value: fmt(pos?.home_position.distance, 'm', 0), testid: TESTIDS.telemetryHomeDistance },
+    { label: 'Dist. from home', value: fmt(pos?.home_position?.distance, 'm', 0), testid: TESTIDS.telemetryHomeDistance },
   ];
 
   return (
-    <section className="panel">
+    <section
+      className="panel drone-panel"
+      data-testid={TESTIDS.dronePanel}
+      data-drone-id={view?.id}
+      data-freshness={view?.freshness}
+      data-age-ms={view?.ageMs ?? undefined}
+      data-flight-status={view?.flightStatus ?? undefined}
+      data-lat={view?.position?.latitude}
+      data-lon={view?.position?.longitude}
+    >
       <h2 className="panel-title">
-        <span>Drone Telemetry{device ? ` · ${device.name}` : ''}</span>
+        <span>Drone Telemetry{view ? ` · ${view.name}` : ''}</span>
         <span data-testid={TESTIDS.statusFlight} className={`pill pill-${status}`}>
           {status}
         </span>
       </h2>
-      <dl className="telemetry">
+
+      {view && (
+        <>
+          <div className="drone-freshness">
+            <span className={`pill fresh-${view.freshness}`} data-testid={TESTIDS.droneFreshness}>
+              {view.freshness.toUpperCase()}
+            </span>
+            <span className="muted" data-testid={TESTIDS.droneUpdated}>
+              {view.ageMs === null ? 'no data received yet' : `updated ${agoText(view.ageMs)}`}
+              {!connected && ' · disconnected'}
+            </span>
+          </div>
+          <dl className="drone-facts">
+            <dt>ID</dt>
+            <dd data-testid={TESTIDS.droneId}>{view.id}</dd>
+            <dt>Dock</dt>
+            <dd data-testid={TESTIDS.droneDock}>{view.dockName ?? '—'}</dd>
+            <dt>Position</dt>
+            <dd data-testid={TESTIDS.dronePosition}>
+              {view.position ? `${view.position.latitude.toFixed(6)}, ${view.position.longitude.toFixed(6)}` : '—'}
+            </dd>
+            <dt>Position at</dt>
+            <dd data-testid={TESTIDS.dronePositionAt}>
+              {view.positionAt === null ? '—' : new Date(view.positionAt).toLocaleTimeString()}
+            </dd>
+          </dl>
+        </>
+      )}
+
+      <dl className={`telemetry ${view && view.freshness !== 'live' ? 'telemetry-old' : ''}`}>
         {rows.map((r) => (
           <div key={r.testid} className="telemetry-row">
             <dt>{r.label}</dt>
@@ -58,6 +101,20 @@ export function TelemetryPanel() {
           </div>
         ))}
       </dl>
+
+      {view && view.fields.length > 0 && (
+        <details open className={view.freshness !== 'live' ? 'telemetry-old' : undefined}>
+          <summary>All telemetry</summary>
+          <dl className="drone-facts" data-testid={TESTIDS.droneFields}>
+            {view.fields.map((f) => (
+              <div key={f.key} className="drone-field" data-testid={TESTIDS.droneField} data-key={f.key}>
+                <dt>{f.key}</dt>
+                <dd>{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
     </section>
   );
 }

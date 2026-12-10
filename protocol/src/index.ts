@@ -202,7 +202,7 @@ export const FAULT_KINDS: FaultKind[] = [
 
 export interface FaultRequest {
   kind: FaultKind;
-  /** Video faults only: one drone, or every drone when omitted. */
+  /** Video faults and socket-drop: one device, or every device when omitted. */
   deviceId?: string;
   /** How long the fault stays active. Omitted = until cleared (kick is instantaneous). */
   seconds?: number;

@@ -4,6 +4,8 @@ import type { DeviceInfo } from '@cockpit/protocol';
 import { apiFetch } from '../api/client';
 import { config } from '../config';
 import { useDeviceSubscriptions } from '../hooks/useDeviceSubscriptions';
+import { startClock } from '../incident/clock';
+import { ConnectionBanner } from '../components/ConnectionBanner';
 import { socketClient } from '../socket/socket-client';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { AlertToasts } from '../components/AlertToasts';
@@ -37,6 +39,7 @@ export function CockpitPage() {
   }, [setDevices]);
 
   useDeviceSubscriptions(devices, config.orgId);
+  useEffect(() => startClock(), []);
 
   return (
     <div className="cockpit">
@@ -60,6 +63,7 @@ export function CockpitPage() {
           <CesiumMap />
         </Suspense>
         <VideoTile />
+        <ConnectionBanner />
       </main>
       <AlertToasts />
     </div>

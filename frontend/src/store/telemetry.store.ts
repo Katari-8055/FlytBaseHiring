@@ -11,6 +11,9 @@ import type {
   TelemetryAttribute,
   VideoPayload,
 } from '@cockpit/protocol';
+// Both are plain helpers with no state of their own.
+import { serverNow } from '../incident/clock';
+import { readPosition, sourceTime } from '../incident/droneView';
 
 export interface DeviceData {
   heartbeat?: HeartbeatPayload;
@@ -38,6 +41,8 @@ export interface TelemetryState {
   devices: DeviceInfo[];
   selectedDeviceId: string | null;
   data: Record<string, DeviceData>;
+  /** When each attribute last arrived: arrivedAt[deviceId][attribute], epoch ms. */
+  arrivedAt: Record<string, Record<string, number>>;
   track: Record<string, TrackPoint[]>;
   alerts: RigAlert[];
   /** Bumped by panTo(); the map flies to the device when it sees a new seq. */
@@ -56,17 +61,24 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   selectedDeviceId: null,
   panRequest: null,
   data: {},
+  arrivedAt: {},
   track: {},
   alerts: [],
 
   setDevices(devices) {
-    const { selectedDeviceId: current, data, track } = get();
+    const { selectedDeviceId: current, data, arrivedAt, track } = get();
     const ids = new Set(devices.map((d) => d.id));
     const stillThere = current !== null && ids.has(current);
     const firstDrone = devices.find((d) => d.type === 'drone')?.id ?? devices[0]?.id ?? null;
     const prune = <T,>(rec: Record<string, T>): Record<string, T> =>
       Object.fromEntries(Object.entries(rec).filter(([id]) => ids.has(id)));
-    set({ devices, selectedDeviceId: stillThere ? current : firstDrone, data: prune(data), track: prune(track) });
+    set({
+      devices,
+      selectedDeviceId: stillThere ? current : firstDrone,
+      data: prune(data),
+      arrivedAt: prune(arrivedAt),
+      track: prune(track),
+    });
   },
 
   select(deviceId) {
@@ -82,13 +94,21 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
       get().pushAlert(deviceId, payload as AlertPayload);
       return;
     }
+    // A delayed message must not overwrite newer data.
+    const incoming = sourceTime(attribute, payload);
+    const held = sourceTime(attribute, get().data[deviceId]?.[attribute]);
+    if (incoming !== null && held !== null && incoming < held) return;
+
     set((s) => {
       const next: DeviceData = { ...(s.data[deviceId] ?? {}), [attribute]: payload };
-      const patch: Partial<TelemetryState> = { data: { ...s.data, [deviceId]: next } };
-      if (attribute === 'global_position') {
-        const p = (payload as GlobalPositionPayload).position;
+      const patch: Partial<TelemetryState> = {
+        data: { ...s.data, [deviceId]: next },
+        arrivedAt: { ...s.arrivedAt, [deviceId]: { ...s.arrivedAt[deviceId], [attribute]: serverNow() } },
+      };
+      const p = attribute === 'global_position' ? readPosition(payload) : null;
+      if (p) {
         const prev = s.track[deviceId] ?? [];
-        const appended = [...prev, [p.longitude, p.latitude, p.elevation] as TrackPoint];
+        const appended = [...prev, [p.longitude, p.latitude, p.elevation ?? 0] as TrackPoint];
         patch.track = { ...s.track, [deviceId]: appended.length > MAX_TRACK ? appended.slice(-MAX_TRACK) : appended };
       }
       return patch;
@@ -108,6 +128,6 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   },
 
   reset() {
-    set({ devices: [], selectedDeviceId: null, data: {}, track: {}, alerts: [], panRequest: null });
+    set({ devices: [], selectedDeviceId: null, data: {}, arrivedAt: {}, track: {}, alerts: [], panRequest: null });
   },
 }));

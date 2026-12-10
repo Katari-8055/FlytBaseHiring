@@ -160,6 +160,24 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .field { width: 100%; min-width: 0; padding: 6px 8px; font: inherit; font-size: 12px; color: var(--text-1); background: var(--bg-level-2); border: 1px solid var(--outline-primary); border-radius: 6px; }
 .incident-error { margin: 0; font-size: 12px; color: var(--error-50); }
 
+/* Freshness */
+.fresh-live { background: var(--success-container); color: var(--success-50); }
+.fresh-stale { background: var(--caution-container); color: var(--caution-30); }
+.fresh-lost { background: var(--error-container); color: var(--error-50); }
+.device-name, .device-sub { white-space: nowrap; }
+.drone-panel { flex-shrink: 0; }
+.drone-freshness { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.drone-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0 0 8px; font-size: 12px; }
+.drone-facts dt { color: var(--text-2); overflow-wrap: anywhere; }
+.drone-facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.drone-field { display: contents; }
+.drone-panel summary { cursor: pointer; font-size: 11px; color: var(--text-2); margin: 8px 0 4px; }
+.telemetry-old { opacity: 0.5; }
+.video-frame { position: relative; }
+.video-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #000000b3; color: var(--text-1); font-weight: 600; }
+.video-state-frozen, .video-state-loading { color: var(--caution-30); }
+.connection-banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; padding: 8px 14px; border-radius: 8px; background: var(--error-30); color: #fff; font-weight: 600; font-size: 13px; text-align: center; }
+
 @media (max-width: 800px) {
   .cockpit { grid-template-columns: 1fr; grid-template-rows: 48px 220px 1fr; grid-template-areas: 'top' 'left' 'map'; }
   .cockpit-left { border-right: none; border-bottom: 1px solid var(--outline-primary); }

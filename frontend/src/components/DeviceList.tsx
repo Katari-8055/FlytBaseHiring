@@ -1,4 +1,5 @@
 import type { DeviceInfo } from '@cockpit/protocol';
+import { useDroneViews } from '../incident/useDroneView';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { deviceRowTestId } from '../testids';
 
@@ -11,6 +12,7 @@ export function DeviceList() {
   const data = useTelemetryStore((s) => s.data);
   const docks = new Map<string, DeviceInfo>(devices.filter((d) => d.type === 'dock').map((d) => [d.id, d]));
   const drones = devices.filter((d) => d.type === 'drone');
+  const viewOf = useDroneViews();
 
   return (
     <section className="panel">
@@ -22,10 +24,14 @@ export function DeviceList() {
           const dockData = dock ? data[dock.id] : undefined;
           const flight = dd?.flight_status?.flight_status;
           const dockStatus = dockData?.dock?.status;
+          const freshness = viewOf(drone.id)?.freshness ?? 'lost';
           return (
             <li
               key={drone.id}
               data-testid={deviceRowTestId(drone.id)}
+              data-drone-id={drone.id}
+              data-freshness={freshness}
+              data-selected={selected === drone.id}
               className={`device-row ${selected === drone.id ? 'selected' : ''}`}
               onClick={() => {
                 select(drone.id);
@@ -37,6 +43,7 @@ export function DeviceList() {
                 {dock && <span className="device-sub">{dock.name}</span>}
               </div>
               <div className="device-pills">
+                <span className={`pill fresh-${freshness}`}>{freshness.toUpperCase()}</span>
                 {dock && <span className={`pill pill-${dockStatus ?? 'unknown'}`}>dock {dockStatus ?? '—'}</span>}
                 <span className={`pill pill-${flight ?? 'unknown'}`}>{flight ?? '—'}</span>
               </div>

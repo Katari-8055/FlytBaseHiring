@@ -20,11 +20,15 @@ The product requirements document could not be opened. These are our own choices
 
 ## Drones and freshness
 
-- Assumption: LIVE is 3 s or less, STALE up to 10 s, LOST after that, because healthy updates arrive every 0.5 to 1 s, change it in `frontend/src/incident/freshness.config.ts` (planned).
-- Assumption: attitude, battery and flight status follow the drone's freshness badge, because they carry no timestamp of their own, change it in `frontend/src/incident/droneView.ts` (planned).
-- Assumption: unknown telemetry fields are listed as "other data" and missing ones show a dash, because the PDF says the product must not depend on the fixed field set (FR-3.3), change it in `frontend/src/incident/droneView.ts` (planned).
-- Assumption: video is LIVE only while frames advance, because a frozen picture must not look live, change it in `frontend/src/incident/freshness.config.ts` (planned).
-- Assumption: participants watch drones but do not fly them from the incident page, because the control panel already does that, change it in `frontend/src/pages/IncidentPage.tsx` (planned).
+- Assumption: LIVE is 3 s or less, STALE up to 10 s, LOST after that, because healthy updates arrive every 0.5 to 1 s, change it in `frontend/src/incident/freshness.config.ts`.
+- Assumption: video is frozen after 2 s without a new frame and lost after 10 s, because a frozen picture must not look live (a 3 fps stutter still counts as live), change it in `frontend/src/incident/freshness.config.ts`.
+- Assumption: position and heartbeat share one "telemetry" freshness, and battery, attitude and flight status follow it, because they carry no time of their own, change it in `telemetryAge()` in `frontend/src/incident/droneView.ts`.
+- Assumption: while disconnected, data shows as STALE or LOST and video as reconnecting, because nothing can be confirmed as current, change it in `frontend/src/incident/freshness.ts`.
+- Assumption: new fields inside known attributes appear automatically; a brand new attribute must be added to `DRONE_ATTRIBUTES` to be subscribed, because the socket has no wildcard (the PDF mentions FR-3.3), change it in `protocol/src/index.ts`.
+- Assumption: a drone with no usable position is not drawn, because an old marker would look current, change it in `syncEntities()` in `frontend/src/components/CesiumMap.tsx`.
+- Assumption: clicking a dock selects its drone, because a parked drone sits under the dock icon, change it in `droneForClick()` in `frontend/src/incident/droneView.ts`.
+- Assumption: the simulator and backend share one clock, because they run on the same machine, change it in `frontend/src/incident/clock.ts`.
+- Assumption: participants watch drones but do not fly them from the incident view, because the control panel already does that, change it in `frontend/src/pages/CockpitPage.tsx`.
 
 ## Pins and chat
 

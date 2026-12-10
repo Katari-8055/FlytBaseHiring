@@ -71,7 +71,8 @@ see how the cockpit copes. Each button is a `POST /api/control/fault`.
 | `video-flicker` | Stream restarted every `value` seconds. | default 30 | period s, default 5 |
 
 Video faults take a `deviceId` for one drone, or apply to all drones without it.
-The video tile shows `reconnecting` while it recovers.
+`socket-drop` takes a `deviceId` too (use `value: 100` to silence that drone).
+The video tile shows `frozen` or `reconnecting` while it recovers.
 
 ```bash
 curl -X POST localhost:4000/api/control/fault -H 'content-type: application/json' \

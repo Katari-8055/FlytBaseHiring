@@ -123,3 +123,8 @@
 - `npm run typecheck` and `npm test`: pass (119 tests).
 - Docker stack, headless Chrome: no flag shows normal behaviour; each of the four flags shows only its own bug.
 - No flags: six drone switches all reach live video (slowest 11.6 s, right after a restart).
+- The 17 pins-and-chat checks with no flags pass in full on this code, but not on every run on this laptop (7.7 GB RAM,
+  three software-drawn 3D maps plus Docker). Causes seen: a join answered after 9.3 s, past the 10 s request timeout
+  ("could not reach the server", although the server had added the person); another user's map not yet drawn; one
+  map click not selecting a drone.
+- Seen once, present since 1C: two messages sent by one person with no gap can be accepted in the opposite order.

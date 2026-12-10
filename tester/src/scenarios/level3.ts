@@ -144,13 +144,16 @@ export const level3: Scenario[] = [
       t.step('The live connection drops for 6 s; Ravi and Priya carry on');
       await faults.inject('socket-refuse', { seconds: 6 });
       await faults.inject('socket-kick');
+      const cutAt = Date.now();
       await t.eventually('the screens say they are not connected', () => connections(users), (c) => c.every((x) => x !== 'connected'), 'not connected', 5000);
+      const shownAfter = Date.now() - cutAt;
       messages.push(t.token('msg'));
       await ravi.say(messages[1]);
       await ravi.pin(pins[1]);
       messages.push(t.token('msg'));
       await priya.say(messages[2]);
       await t.must('everyone reconnects', () => connections(users), allUp, 'all connected', 30_000);
+      t.observed.push(`socket disconnect: screens showed it within ${(shownAfter / 1000).toFixed(1)} s and were connected again after ${((Date.now() - cutAt) / 1000).toFixed(1)} s`);
       await everyoneHas(t, users, { pins, messages }, 'after reconnecting');
       for (let i = 1; i <= 2; i++) {
         t.step(`Another kick (${i})`);
@@ -189,10 +192,16 @@ export const level3: Scenario[] = [
       const all = (value: string) => (b: Awaited<ReturnType<typeof badges>>) => b.list === value && b.map === value && b.panel === value;
       await t.must('drone 2 starts live', badges, all('live'), 'live everywhere');
       t.step('Drone 2 telemetry stops');
+      const stoppedAt = Date.now();
+      const since = () => ((Date.now() - stoppedAt) / 1000).toFixed(1);
       await faults.inject('socket-drop', { deviceId: 'drone-2', value: 100 });
       try {
-        await t.eventually('drone 2 turns STALE in time', badges, all('stale'), 'stale everywhere', limits.liveMaxMs + 3000);
-        await t.eventually('drone 2 turns LOST in time', badges, all('lost'), 'lost everywhere', limits.staleMaxMs - limits.liveMaxMs + 3000);
+        if (await t.eventually('drone 2 turns STALE in time', badges, all('stale'), 'stale everywhere', limits.liveMaxMs + 3000)) {
+          t.observed.push(`dropped telemetry: drone 2 read STALE everywhere after ${since()} s`);
+        }
+        if (await t.eventually('drone 2 turns LOST in time', badges, all('lost'), 'lost everywhere', limits.staleMaxMs - limits.liveMaxMs + 3000)) {
+          t.observed.push(`dropped telemetry: drone 2 read LOST everywhere after ${since()} s`);
+        }
         const others = async () => {
           const s = await ravi.screen();
           const hurt = s.rows.filter((r) => r.id !== 'drone-2' && t.feed.age(r.id) < 2000 && r.freshness !== 'live').map((r) => `${r.id} ${r.freshness}`);
@@ -230,6 +239,7 @@ export const level3: Scenario[] = [
       let since = Date.now();
       let longestStillMs = 0;
       const lies: string[] = [];
+      const badgesWhileStill = new Set<string>();
       await observe(
         async () => {
           const frame = await readFrame(ravi.page);
@@ -237,6 +247,7 @@ export const level3: Scenario[] = [
           if (frame.count !== count) [count, since] = [frame.count, Date.now()];
           const still = Date.now() - since;
           longestStillMs = Math.max(longestStillMs, still);
+          if (still > limits.videoFrozenMs + limits.marginMs) badgesWhileStill.add(badge);
           if (still > limits.videoFrozenMs + limits.marginMs && badge === 'live') lies.push(`badge "live" after ${still} ms without a new frame`);
         },
         () => true,
@@ -244,6 +255,7 @@ export const level3: Scenario[] = [
       );
       if (longestStillMs < limits.videoFrozenMs + limits.marginMs) t.unsure.push(`the picture never stopped (longest ${longestStillMs} ms), so the badge could not be judged`);
       else t.check('a stopped picture is not labelled live', lies.length === 0, 'frozen or reconnecting', lies.slice(0, 3));
+      if (badgesWhileStill.size) t.observed.push(`frozen video: no new frame for ${(longestStillMs / 1000).toFixed(1)} s, badge read ${[...badgesWhileStill].join(', ')}`);
       t.attach('video-frozen.png', await ravi.page.screenshot());
       await faults.clear();
       t.step('The stream returns');

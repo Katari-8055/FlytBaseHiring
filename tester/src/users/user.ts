@@ -18,12 +18,13 @@ export class User {
     readonly page: Page,
   ) {}
 
-  static async open(browser: Browser, name: string): Promise<User> {
+  static async open(browser: Browser, name: string, trace = false): Promise<User> {
     const context = await browser.newContext({ viewport: { width: 1120, height: 700 } });
     // The TypeScript runner wraps functions with a helper the page does not have.
     await context.addInitScript('window.__name = (f) => f;');
     if (config.blockMapTiles) await context.route(/google|cesium\.com|openstreetmap|virtualearth|arcgis/, (r) => r.abort());
-    await context.tracing.start({ screenshots: true, snapshots: true });
+    // Tracing is slow with a 3D map on screen, so only a re-run of something that did not pass records one.
+    if (trace) await context.tracing.start({ snapshots: true });
     const page = await context.newPage();
     const user = new User(name, context, page);
     page.on('pageerror', (e) => user.pageErrors.push(e.message));

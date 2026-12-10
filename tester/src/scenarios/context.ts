@@ -23,7 +23,13 @@ export class Context {
   /** Until the scenario's own actions start, a time-out means the environment, not the product. */
   inSetup = true;
 
-  constructor(readonly world: World) {}
+  /** What was seen happening, shown in the report even when everything passes. */
+  observed: string[] = [];
+
+  constructor(
+    readonly world: World,
+    private readonly trace = false,
+  ) {}
 
   get feed() {
     return this.world.feed;
@@ -68,7 +74,7 @@ export class Context {
   }
 
   async user(name: string): Promise<User> {
-    const u = await User.open(this.world.browser, name);
+    const u = await User.open(this.world.browser, name, this.trace);
     this.users.push(u);
     return u;
   }

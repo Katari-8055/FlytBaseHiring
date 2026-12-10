@@ -22,7 +22,7 @@ const root = process.env.QA_OUT ?? join(dirname(fileURLToPath(import.meta.url)),
 
 async function attempt(world: World, scenario: Scenario, n: number): Promise<Attempt & { checks: number }> {
   const started = Date.now();
-  const t = new Context(world);
+  const t = new Context(world, n > 1);
   let error: unknown = null;
   try {
     await reset(world.feed);
@@ -49,7 +49,7 @@ async function attempt(world: World, scenario: Scenario, n: number): Promise<Att
   await faults.clear().catch(() => undefined);
   await faults.sim('start').catch(() => undefined);
   await t.cleanup();
-  return { status, cause, failed, reason, evidence, steps: t.steps, seconds: Math.round((Date.now() - started) / 1000), checks: t.checks.length };
+  return { status, cause, failed, reason, evidence, observed: t.observed, steps: t.steps, seconds: Math.round((Date.now() - started) / 1000), checks: t.checks.length };
 }
 
 /** Run again what did not pass: only a failure that repeats is called one. */
@@ -107,6 +107,7 @@ async function main(): Promise<number> {
     results.push(result);
     const last = result.attempts.at(-1)!;
     console.log(`${result.status.padEnd(12)} ${result.id}  ${scenario.intent}  (${result.checks} checks, ${result.attempts.reduce((s, a) => s + a.seconds, 0)} s${result.flaky ? ', flaky' : ''})`);
+    for (const line of last.observed) console.log(`               observed: ${line}`);
     if (result.status !== 'PASSED') {
       for (const c of last.failed.slice(0, 4)) console.log(`               - ${c.name}: ${JSON.stringify(c.actual)?.slice(0, 200)}`);
       if (last.reason) console.log(`               ${result.cause}: ${last.reason.slice(0, 300)}`);

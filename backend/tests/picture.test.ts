@@ -157,4 +157,18 @@ describe('freshness', () => {
     expect(events).toEqual(['incident_started', 'drone_flight', 'drone_alert', 'delayed', 'stale', 'disconnected', 'unavailable']);
     expect(watcher.positionOf('drone-1')).toEqual({ lat: 1, lon: 2 });
   });
+
+  it('takes one last look at the drones when the incident ends', () => {
+    let state: 'stale' | 'live' = 'stale';
+    const events: string[] = [];
+    const store = new IncidentStore({
+      droneReadings: () => [{ droneId: 'drone-1', freshness: state, lastDataAt: '2026-01-01T00:00:00.000Z' }],
+      onEvent: (_i, e) => events.push(e.type === 'drone_freshness' ? e.payload.freshness : e.type),
+    });
+    const { incident, ownerKey } = store.create({ title: 't', createdByName: 'n', idempotencyKey: 'k' });
+    store.noteDrones([{ droneId: 'drone-1', freshness: state, lastDataAt: '2026-01-01T00:00:00.000Z' }]);
+    state = 'live';
+    store.end(incident.id, { ownerKey });
+    expect(events).toEqual(['incident_started', 'stale', 'live', 'incident_ended']);
+  });
 });

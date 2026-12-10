@@ -1,6 +1,6 @@
 /**
  * Everything the tester assumes about the product, in one place. Nothing is imported from the app:
- * addresses and names come from docs/reference.md, time limits from docs/assumptions.md.
+ * addresses and names come from docs/reference.md; time limits are read from the running app.
  */
 export const config = {
   app: process.env.QA_APP ?? 'http://localhost:4010',
@@ -11,23 +11,31 @@ export const config = {
   blockMapTiles: process.env.QA_TILES !== '1',
 };
 
+export interface Limits3 {
+  liveMaxMs: number;
+  delayedMaxMs: number;
+  staleMaxMs: number;
+}
+
+/** The product's published thresholds (GET /api/config/freshness), filled in before the run. */
+export const freshness = {} as { drone: Limits3; video: Limits3; participant: Limits3; tickMs: number };
+
 export const limits = {
-  /** Telemetry age: LIVE up to 3 s, LOST after 10 s. */
-  liveMaxMs: 3000,
-  staleMaxMs: 10_000,
-  /** Video: frozen after 2 s without a new frame. */
-  videoFrozenMs: 2000,
   /** The screen re-checks ages every 0.5 s; this allows for that and for a busy machine. */
   marginMs: 1500,
+  /** Video is judged by sampled frames, so its window is a little wider. */
+  videoMarginMs: 2500,
   /** A pin or message should reach everyone within this. */
   latencyMs: 5000,
+  /** A cut connection should be noticed within this. */
+  presenceMs: 25_000,
   /** Longest wait for a screen to settle. Longer than the app's own 10 s request timeout. */
   settleMs: 20_000,
   pageLoadMs: 60_000,
   /** How long a "this must not happen" rule is watched. */
   watchMs: 2500,
   mapToleranceM: 5,
-  soakMinutes: 10,
+  soakMinutes: Number(process.env.QA_SOAK_MINUTES ?? 10),
   attempts: 3,
 };
 
@@ -35,9 +43,9 @@ export const protocol = {
   subscribe: 'Subscribe',
   simPublish: 'publish',
   simNamespace: '/sim',
-  keyHeader: 'x-participant-key',
+  participantKey: 'x-participant-key',
+  ownerKey: 'x-owner-key',
   droneAttributes: ['heartbeat', 'global_position', 'attitude', 'battery', 'flight_status', 'video'],
-  participantTopic: (org: string, incident: string, participant: string) =>
-    `${org}/incident/${incident}/participant/${participant}`,
+  participantTopic: (org: string, incident: string, participant: string) => `${org}/incident/${incident}/participant/${participant}`,
   telemetryTopic: (org: string, device: string, attribute: string) => `${org}/${device}/telemetry/${attribute}`,
 };

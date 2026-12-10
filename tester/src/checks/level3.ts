@@ -1,3 +1,5 @@
+/** Rules about several users, order and completeness. */
+
 /** Do these items hold every token exactly once? Returns the ones that do not. */
 export function notExactlyOnce(items: { text: string }[], tokens: string[]): string[] {
   return tokens.flatMap((token) => {
@@ -14,6 +16,12 @@ export function repeatedIds(items: { id: string }[]): string[] {
 /** Places where a list that should only go up goes down or stays. */
 export function outOfOrder(values: number[]): string[] {
   return values.flatMap((v, i) => (i > 0 && v <= values[i - 1] ? [`${values[i - 1]} then ${v}`] : []));
+}
+
+/** Numbers missing from 1..n. */
+export function gaps(values: number[]): number[] {
+  const have = new Set(values);
+  return Array.from({ length: Math.max(0, ...values) }, (_, i) => i + 1).filter((n) => !have.has(n));
 }
 
 export function inOrderOf(shown: string[], expected: string[]): boolean {

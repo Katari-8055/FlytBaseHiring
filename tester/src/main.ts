@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config, limits } from './config';
+import { config, freshness, limits } from './config';
 import { record } from './evidence/recorder';
 import { faults } from './faults/control';
 import { ready, reset } from './harness/reset';
@@ -12,11 +12,12 @@ import { write, type Attempt, type Report, type Result } from './report/report';
 import { Context, Stop } from './scenarios/context';
 import { scenarios } from './scenarios/registry';
 import type { Scenario, World } from './scenarios/types';
+import { get } from './truth/api';
 import { Feed } from './truth/feed';
 import { launch } from './users/browser';
 
 const args = process.argv.slice(2);
-const quick = args.includes('--quick');
+const quick = args.includes('--quick') || limits.soakMinutes === 0;
 const only = args.find((a) => a.startsWith('--only='))?.slice('--only='.length).split(',');
 const root = process.env.QA_OUT ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'results', new Date().toISOString().replace(/[:.]/g, '-'));
 
@@ -88,6 +89,8 @@ async function main(): Promise<number> {
     await faults.clear();
     await faults.sim('start');
     await ready(feed);
+    Object.assign(freshness, await get('/api/config/freshness'));
+    if (!freshness.drone?.liveMaxMs) throw new Error('the product does not publish its freshness limits');
     const page = await fetch(config.app);
     if (!page.ok) throw new Error(`cockpit answered ${page.status}`);
   } catch (e) {
@@ -100,13 +103,14 @@ async function main(): Promise<number> {
   const chosen = scenarios.filter((s) => !only || only.includes(s.id));
   for (const scenario of chosen) {
     if (quick && scenario.long) {
-      results.push({ id: scenario.id, level: scenario.level, intent: scenario.intent, status: 'NOT RUN', cause: null, flaky: false, checks: 0, attempts: [] });
+      results.push({ id: scenario.id, requirement: scenario.requirement, level: scenario.level, intent: scenario.intent, status: 'NOT RUN', cause: null, flaky: false, checks: 0, attempts: [] });
       continue;
     }
     const result = await run({ browser, feed }, scenario);
+    result.requirement = scenario.requirement;
     results.push(result);
     const last = result.attempts.at(-1)!;
-    console.log(`${result.status.padEnd(12)} ${result.id}  ${scenario.intent}  (${result.checks} checks, ${result.attempts.reduce((s, a) => s + a.seconds, 0)} s${result.flaky ? ', flaky' : ''})`);
+    console.log(`${result.status.padEnd(12)} ${result.id}  [${scenario.requirement}] ${scenario.intent}  (${result.checks} checks, ${result.attempts.reduce((s, a) => s + a.seconds, 0)} s${result.flaky ? ', flaky' : ''})`);
     for (const line of last.observed) console.log(`               observed: ${line}`);
     if (result.status !== 'PASSED') {
       for (const c of last.failed.slice(0, 4)) console.log(`               - ${c.name}: ${JSON.stringify(c.actual)?.slice(0, 200)}`);

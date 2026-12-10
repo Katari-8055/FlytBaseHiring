@@ -1,130 +1,41 @@
-# Testing system plan (T1, no code yet)
+# Test plan
 
-The tester lives in `tester/`, runs against the RUNNING app, and reports mismatches between what is true
-and what the screen shows.
+What `npm run qa` tries. Generated from the scenario list in `tester/src/scenarios`. How a verdict is reached: `tester/README.md`.
 
-## Where truth comes from
+- Level 1: what one user sees and does. Level 2: does the screen match the data. Level 3: several users, time and failures.
+- Layers: hard checks with no AI (most), fault injection through the control API, and picture comparison for video.
+- L3-11 is the 10 minute session; `qa:quick` reports it as NOT RUN.
 
-| Name below | What it is |
-|---|---|
-| **ledger** | The tester's own list of what it did and what the server confirmed. It knows who each private message was for. |
-| **observer** | A participant the tester joins by API, with its own socket on its private topic. |
-| **feed** | The tester's socket subscribed to the same telemetry topics as the browser. |
-| **API** | Incidents API, `/api/health`, `/api/devices`, control API. |
-
-The ledger matters most for "is something missing": the API and the screen can be wrong in the same way.
-
-**Screen** = Playwright reading `data-testid` / `data-*`, element rectangles, video frame samples, and the
-requests the page makes.
-
-Layers: **1** hard check, no AI. **2** inject a fault, check the screen and the recovery. **3** optional AI judge.
-
-## Scenarios
-
-### Level 1
-
-| Id | User intent: pass rule | Truth | Screen | Layer |
-|---|---|---|---|---|
-| L1-01 | Join: I appear exactly once, to me and to others | observer, API | participant rows | 1 |
-| L1-02 | Two quick real clicks on Join (150 ms apart) add me once | observer, API | participant rows, button state | 1 |
-| L1-03 | Leave and rejoin: gone after leaving, present once after return | ledger, API | participant rows | 1 |
-| L1-04 | Phone, tablet, desktop (390, 820, 1440 px): key controls visible, clickable, not covered | none (rule) | rectangles, hit test at each control | 1, 3 |
-| L1-05 | A pin or message is not shown as done before the server answers; a refused or lost one reads as failed | ledger (request held or blocked) | pin list, map pins, chat, pending states | 2 |
-| L1-06 | Slow or unreachable server and starting video show loading or error, never a blank or false success | injected delay | state attributes, error text present | 2 |
-| L1-07 | Buttons and fields have names, are reachable by Tab, work with Enter or Space | none (rule) | accessibility tree, focus order | 1 |
-| L1-08 | Full journey: start, join, select drone, pin, chat, leave, review | ledger, API | every step above | 1 |
-
-### Level 2
-
-| Id | User intent: pass rule | Truth | Screen | Layer |
-|---|---|---|---|---|
-| L2-01 | Select each drone: name, id, dock, numbers, position and video all belong to it | feed, devices | panel, video tile, video requests | 1 |
-| L2-02 | Ten quick switches: everything ends on the last drone | feed | same as L2-01 | 1 |
-| L2-03 | Map marker within tolerance of the drone's reported position (parked and flying) | feed | map entity lat/lon | 1 |
-| L2-04 | A new telemetry field appears | injected | "all telemetry" list | 2 |
-| L2-05 | A missing field shows as unknown; no crash, no page error | injected | panel, console errors | 2 |
-| L2-06 | Video frames keep changing; selecting another drone changes the picture and the stream | feed (stream URL) | frame samples, video requests | 1, 3 |
-| L2-07 | An older telemetry message never replaces a newer one | injected | position and timestamp | 2 |
-| L2-08 | Data older than 3 s is never labelled LIVE; older than 10 s is LOST (all drones, all places) | feed (data age) | list, panel and map badges | 1 |
-
-### Level 3
-
-| Id | User intent: pass rule | Truth | Screen | Layer |
-|---|---|---|---|---|
-| L3-01 | Three users see the same pins and messages, each exactly once, within 5 s | ledger, observer | counts by id and by content in all three | 1 |
-| L3-02 | A private message reaches only the sender and the chosen people | ledger | other screens, observer socket, other people's history | 1 |
-| L3-03 | A late joiner sees the same public history as the others, no gaps or repeats | ledger, API | pins, chat, participants | 1 |
-| L3-04 | Sockets drop for a few seconds mid-activity: nothing lost, doubled or reordered | ledger, event seq | all three screens before and after | 2 |
-| L3-05 | One drone goes silent: only it turns STALE then LOST in time, recovers, and the record says so | feed, API | badges, review timeline | 2 |
-| L3-06 | A frozen video is never labelled live; it recovers | control API (fault on) | frame samples, video badge | 2, 3 |
-| L3-07 | After the end nothing is accepted, also from someone whose screen has not heard yet | API | that user's screen, record | 2 |
-| L3-08 | The closed record holds everything that was done, in seq order, with the right person | ledger | review timeline | 1 |
-| L3-09 | Someone who is not a participant (no key, wrong key, left) cannot post or listen | API, socket | none | 1 |
-| L3-10 | 10-minute session: page size, memory and message rate stay level | feed | node count, JS heap, socket frames | 1 |
-
-"Reordered" means against the server's `seq`, not against the order of clicking: two sends with no gap may
-be accepted either way round.
-
-## Folder layout
-
-```
-tester/
-  package.json          Playwright + socket.io-client only
-  run-matrix.mjs        (T3) restarts the stack per run; tells the tester nothing
-  src/
-    main.ts             npm run qa: readiness -> scenarios -> report -> exit code
-    config.ts           URLs, time limits, tolerances, drone limits (from docs/assumptions.md)
-    harness/            reset, readiness, waitFor
-    users/              Ravi, Priya, Chief contexts; offline, delay, block
-    truth/              feed, observer, ledger, API readers, publisher for injected telemetry
-    screen/             DOM readers (the only place that knows test ids)
-    scenarios/          one file per level + registry
-    checks/             level1.ts, level2.ts, level3.ts: pure comparisons, truth in, findings out
-    faults/             control API wrappers
-    judge/              optional AI judge (off)
-    evidence/           screenshots, traces, console, network, API and socket logs, repro steps
-    report/             report.json, report.html
-```
-
-## Hard areas
-
-**Map.** A 3D canvas has no DOM per marker. The app keeps a hidden list with each marker's lat, lon and screen
-point. Compare lat and lon with the feed (tolerance: 5 m parked; when flying, any position the feed sent in the
-last 2 s). Use the screen point to click it and check the right drone is selected.
-
-**Video.** Sample the picture into a small grid several times. Changing samples = moving. The clips differ per
-drone, so compare the signature before and after switching, and watch which stream URL the page requests.
-Never judge by the badge alone. Uses installed Chrome, because it can decode the stream's codec.
-
-**Live data.** Never compare exact text with a value that changes twice a second. Compare against the short
-window of values the feed received. Every wait is a condition with a timeout. Time limits get a margin of
-about 1.5 s for the 0.5 s screen tick.
-
-**Multi-user.** Three isolated browser contexts plus the observer. Each action waits until every expected
-screen has it, or the budget runs out, then counts (so a second copy arriving late is still caught).
-
-**Network.** Server faults through the control API (kick, refuse, drop, freeze). One-user problems through
-Playwright (offline, delayed or blocked requests).
-
-**Injected telemetry (L2-04, 05, 07).** The control API cannot do this. The tester pauses the simulator and
-publishes on the simulator's socket namespace with the shared secret from `.env`.
-
-**Clean start.** There is no API to delete incidents (restart only). Each scenario gets a new, uniquely named
-incident, resets the simulator, clears faults, and ends its incident afterwards.
-
-**Verdicts.** PASSED, FAILED or INCONCLUSIVE. Each non-pass is classed as product bug, environment failure,
-test-infrastructure failure or inconclusive. A failure is run again, up to 3 times: if it fails every time it
-is a product bug; if it passes sometimes it is marked flaky and stays visible. HEALTHY only when every
-required check passed.
-
-## Rules the tester keeps
-
-- It imports nothing from `backend/`, `frontend/`, `protocol/` or `docs/`. The few constants it needs
-  (topic names, header name, limits) are copied into `tester/src/config.ts`.
-- It never requests the frontend's script or config files itself.
-
-## Not covered
-
-- Showing where other people are: not built in the product.
-- Placing a pin without a pointer: the map has no keyboard way. Reported as a known limitation, not a pass.
-- Devices other than desktop Chrome at different window widths.
+| id | level | requirement | what the user is trying to do | expected | how it is checked |
+|---|---|---|---|---|---|
+| L1-01 | 1 | FR-1.2, FR-1.3, 8.4 | A person given the invite link gets in once, with only a name and a role | Priya appears exactly once, with that role, for everyone; no secret key appears in the page or address | Participant rows on Ravi’s screen compared with the API; Priya’s DOM and URL searched for her key |
+| L1-02 | 1 | FR-1.3 | A hurried double-click on Join adds one person | One Priya, for everyone; the button is not clickable twice | Rows on screen and participants in the API, watched for a while after joining |
+| L1-03 | 1 | FR-1.4 | Leaving and coming back keeps one entry per person | Ravi sees Priya leave, then come back, never twice | Participant rows by presence |
+| L1-04 | 1 | FR-1.5, 8.4 | Only the owner can end the incident | No way for a guest to end it, on screen or through the API | Buttons on screen; API answers; incident status afterwards |
+| L1-05 | 1 | 8.2 | The screen is usable on a phone, a tablet and a desktop | No sideways scrolling; key controls visible, uncovered and big enough to tap | Geometry of the controls and what is on top of them |
+| L1-06 | 1 | FR-4.2, FR-4.3 (success only after confirmation) | Nothing is shown as sent or saved until the server has accepted it | While waiting: shown as on its way. After a refusal: shown as failed, never as done | Screen compared with what the observer actually received |
+| L1-07 | 1 | 8.3 (loading and error states) | When the server cannot be reached, the screen says so and lets you try again | An error with a retry button; no endless spinner; retry works | Join page state |
+| L1-08 | 1 | accessibility basics | Buttons and fields have names, and the keyboard can do the main things | Every control has an accessible name; Enter joins; Enter selects a drone | DOM names and keyboard result |
+| L1-09 | 1 | FR-1 to FR-5 (full journey) | Start, invite, join, watch a drone, mark an area, talk, leave, end, review | Every step works and the record shows it | Screens at each step and the record at the end |
+| L2-01 | 2 | FR-3.1, FR-3.2 | Label, telemetry, position and video all belong to the selected drone | Everything shown changes together and matches that drone’s own data | Panel and video tile compared with the tester’s own telemetry feed |
+| L2-02 | 2 | FR-3.2 | Switching drones quickly never mixes them up | The last one clicked is shown, completely | Same-drone rule after settling |
+| L2-03 | 2 | FR-3.2 (what the drone sees) | The picture is really playing, and really changes with the drone | Frames advance; the player connects to the newly selected drone’s stream and shows its picture | Frame counter, picture comparison and the stream the player asked for |
+| L2-04 | 2 | FR-2.3 | Each drone is drawn on the map where its data says it is | Every marker within 5 m of a position that drone reported | Map entity coordinates against the feed |
+| L2-05 | 2 | FR-3.3 | New telemetry fields appear, and missing ones break nothing | The new values appear in the drone detail; the page does not crash | Field list on screen; page errors |
+| L2-06 | 2 | FR-2.3, 8.3 | A late, older reading never replaces a newer one | The screen keeps showing where the drone really is | Panel and map position after the old reading |
+| L2-07 | 2 | 8.1 (drone telemetry and position) | When a drone goes quiet its data ages: Delayed, then Stale, then Disconnected | Every label matches the age of the data at every moment; the marker is not drawn as live; recovery returns to Live | Each label compared with the tester’s own measure of the data’s age |
+| L2-08 | 2 | 8.1 (drone video) | A frozen picture is never presented as live | Soon after the frames stop the tile says it is not live; it says Live again only when frames move | The tile’s label compared with whether new frames are really arriving |
+| L2-09 | 2 | 8.1, 6.6 (a participant goes silent) | A person whose location stops updating is shown as getting old | Live while updating; then Delayed, Stale, Disconnected at the published limits | The row’s label compared with the time since the last location sent |
+| L2-10 | 2 | 8.1, 8.3 (the viewer loses connection) | When your own connection drops, nothing on your screen claims to be live | Drones, video and people stop reading Live; everything recovers | All freshness labels on Priya’s screen |
+| L2-11 | 2 | 8.1 (Unavailable), FR-3.2 | A removed drone is Unavailable, not silently replaced by another | The detail still names it, marked Unavailable; no other drone’s data appears under it | Panel after removal |
+| L3-01 | 3 | FR-4.3, FR-4.4, 6.2 | Everyone sees the same pins, areas and messages, each exactly once, quickly | All three screens hold the same items, once each, within 5 s | Rows and ids on every screen |
+| L3-02 | 3 | FR-4.2, 6.4, 8.4 | A private or group message reaches only the chosen people | Nobody else’s screen or connection ever receives them | Every screen, every page source and the observer’s own socket traffic |
+| L3-03 | 3 | FR-5.1, 6.7 | Someone who joins late sees what the others see | Chief’s picture and timeline equal Ravi’s, in order, with no gaps or copies | Both screens compared |
+| L3-04 | 3 | 8.3, FR-5.1 | A connection drop in the middle of things loses, repeats and reorders nothing | Afterwards every screen holds every item once, in order, and nobody is listed twice | Rows and ids on every screen after recovery |
+| L3-05 | 3 | FR-1.4, 6.6 | A person whose connection drops shows as disconnected, then comes back as the same person | Disconnected (not left) while away; connected again without a second entry; a closed page ends as disconnected | Chief’s row on Ravi’s screen and in the API |
+| L3-06 | 3 | 8.1, 6.6, FR-5.2 | One drone going quiet affects only that drone, and the record says so | Only that drone ages, on both screens, matching the limits; the record holds the change | Labels against data age for every drone; record entries |
+| L3-07 | 3 | 6.2 (the area changes) | When a boundary is replaced, the old one is clearly no longer in force, for everyone | One current area and one marked replaced, on every screen and map, including for a late joiner | data-area-status in lists and map |
+| L3-08 | 3 | FR-1.5, 8.4 | After the owner ends it, the link is dead and nothing more can be read live or posted | All refused; guests’ screens say it ended and drop what was shared | API and socket answers; guest screens |
+| L3-09 | 3 | FR-5.2, FR-5.3, 8.5 | The closed record is complete, ordered, correctly attributed and cannot be changed | Every successful action is there once, numbered without gaps, in order, by the right person; every change is refused and nothing changes | Record compared with the list of what succeeded |
+| L3-10 | 3 | 8.4, FR-1.6 | Someone who was not invited can neither read nor post | All refused, with answers that reveal nothing | API and socket answers |
+| L3-11 | 3 | 8.3, 8.5 (a long session stays sane) | After 10 minutes of activity the screen is still the right size and quick | Page elements and memory grow only with what was added; events arrive once | DOM size, JS memory and row counts at the start and end |

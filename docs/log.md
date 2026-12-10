@@ -186,3 +186,13 @@
 - **Tested:** unit tests per rule; a browser probe that notes one visible fact per bug, run with no flag and with each of the 16.
   Healthy: all 16 facts correct. Each flag changed its own fact.
 - **Side effects seen:** `pin_twice` also doubles areas (as specified); `video_mismatch` makes the freeze invisible on the stuck player.
+
+## 2026-12-11 Stage 3: tester
+
+- **What:** the tester in `tester/` now covers the new product: 31 scenarios, truth against screen, evidence, report,
+  and an optional AI judge that is off by default (never used so far).
+- **Tested:** first run on the healthy app: 29 passed, 1 failed, the 10 minute session not run.
+- **Failed, then fixed (product):** if the incident ended within half a second of a drone coming back, the record never
+  said it came back. The server now takes one last look before closing the record.
+- **Failed, then fixed (tester):** the data age was measured after reading the screen, so a slow read made a correct label
+  look late. The label must now fit some age between the start and the end of the read. No limit was loosened.

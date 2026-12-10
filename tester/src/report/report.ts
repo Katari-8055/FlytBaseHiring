@@ -18,6 +18,7 @@ export interface Attempt {
 
 export interface Result {
   id: string;
+  requirement?: string;
   level: number;
   intent: string;
   status: Status;
@@ -51,7 +52,7 @@ export function write(dir: string, report: Report): void {
         .filter((a) => a.evidence)
         .map((a, i) => `<a href="${esc(relative(dir, a.evidence!).replace(/\\/g, '/'))}/evidence.json">attempt ${i + 1}</a>`)
         .join(' ');
-      return `<tr><td>${r.id}</td><td>${r.level}</td><td>${esc(r.intent)}${(last?.observed ?? []).map((o) => `<br><i>${esc(o)}</i>`).join('')}${detail ? `<ul>${detail}</ul>` : ''}${last?.reason ? `<p>${esc(last.reason)}</p>` : ''}${
+      return `<tr><td>${r.id}<br><small>${esc(r.requirement ?? '')}</small></td><td>${r.level}</td><td>${esc(r.intent)}${(last?.observed ?? []).map((o) => `<br><i>${esc(o)}</i>`).join('')}${detail ? `<ul>${detail}</ul>` : ''}${last?.reason ? `<p>${esc(last.reason)}</p>` : ''}${
         r.attempts.length > 1 && last?.steps.length ? `<p>Reproduce: ${last.steps.map(esc).join(' → ')}</p>` : ''
       }</td><td>${r.cause ?? ''}${r.flaky ? ' (flaky)' : ''}</td><td>${r.checks}</td><td>${evidence}</td></tr>`;
     });

@@ -1,8 +1,12 @@
-/** The tester as one more participant, joined by API, listening on its own private topic. */
+/**
+ * The tester as one more participant: it joins through the same invite link, listens on its own
+ * private topic and keeps everything the server sends it. This is the truth the screens are held to.
+ */
+import { randomUUID } from 'node:crypto';
 import { io, type Socket } from 'socket.io-client';
 import { config, protocol } from '../config';
 import { until, waitFor } from '../harness/wait';
-import { call, get } from './api';
+import { call } from './api';
 
 export class Observer {
   /** Everything the server ever sent this participant, in arrival order. */
@@ -10,21 +14,26 @@ export class Observer {
   /** Events by id, from live delivery and snapshots. */
   events = new Map<string, any>();
   private socket?: Socket;
+  private posts = 0;
 
   private constructor(
     readonly incidentId: string,
     readonly participantId: string,
     readonly key: string,
-    readonly title: string,
+    readonly inviteToken: string,
   ) {}
 
-  static async create(title: string): Promise<Observer> {
-    const { body } = await call('POST', '/api/incidents', { title, createdByName: 'Observer' });
-    const id = body.incident.id as string;
-    const joined = await call('POST', `/api/incidents/${id}/join`, { name: 'Observer', clientId: `qa-${title}`, idempotencyKey: `qa-${title}` });
-    const observer = new Observer(id, joined.body.participant.id, joined.body.key, title);
+  static async join(inviteToken: string, name = 'Observer', role = 'remote'): Promise<Observer> {
+    const id = randomUUID();
+    const joined = await call('POST', `/api/invites/${inviteToken}/join`, { name, role, clientId: `qa-${id}`, idempotencyKey: `qa-${id}` });
+    if (joined.status !== 200) throw new Error(`the observer could not join: ${joined.status} ${JSON.stringify(joined.body)}`);
+    const observer = new Observer(joined.body.incidentId, joined.body.participant.id, joined.body.key, inviteToken);
     await observer.listen();
     return observer;
+  }
+
+  get headers(): Record<string, string> {
+    return { [protocol.participantKey]: this.key };
   }
 
   private async listen(): Promise<void> {
@@ -41,16 +50,24 @@ export class Observer {
     await waitFor('observer snapshot', () => this.received.length, (n) => n > 0, 10_000);
   }
 
+  post(path: string, body: Record<string, unknown>) {
+    return call('POST', `/api/incidents/${this.incidentId}/${path}`, body, this.headers);
+  }
+
+  pin(note: string, lat = 18.5612, lon = 73.6945) {
+    return this.post('pins', { id: `qa-${randomUUID()}`, participantId: this.participantId, lat, lon, note });
+  }
+
+  say(text: string, to: 'everyone' | string[] = 'everyone') {
+    return this.post('messages', { id: `qa-${randomUUID()}`, from: this.participantId, to, text });
+  }
+
+  locate(lat: number, lon: number) {
+    return this.post('location', { participantId: this.participantId, lat, lon, accuracy: 5, source: 'device', seq: ++this.posts });
+  }
+
   async snapshot(): Promise<any> {
-    return get(`/api/incidents/${this.incidentId}`, this.key);
-  }
-
-  async history(key?: string): Promise<any[]> {
-    return (await get(`/api/incidents/${this.incidentId}/events?afterSeq=0`, key)).events;
-  }
-
-  async present(): Promise<{ id: string; name: string }[]> {
-    return (await this.snapshot()).participants.filter((p: any) => !p.leftAt);
+    return (await call('GET', `/api/incidents/${this.incidentId}`, undefined, this.headers)).body;
   }
 
   /** True once something containing this text has reached the observer. */
@@ -58,8 +75,7 @@ export class Observer {
     return (await until(() => JSON.stringify(this.received).includes(text), Boolean, withinMs)).ok;
   }
 
-  async close(): Promise<void> {
-    await call('POST', `/api/incidents/${this.incidentId}/end`, { participantId: this.participantId }, this.key).catch(() => undefined);
+  close(): void {
     this.socket?.close();
   }
 }

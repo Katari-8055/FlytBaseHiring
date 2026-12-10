@@ -79,6 +79,8 @@ export interface IncidentStoreOptions {
   /** A message to members that is not part of the record. */
   onLive?: (incidentId: string, message: IncidentMessage, presentIds: string[]) => void;
   dronePosition?: (droneId: string) => GeoPoint | null;
+  /** How fresh each drone is right now, for one last look before a record closes. */
+  droneReadings?: () => DroneReading[];
   now?: () => Date;
 }
 
@@ -245,6 +247,8 @@ export class IncidentStore {
     }
     // Ending twice is the same as ending once.
     if (r.incident.status === 'ended') return { ...r.incident };
+    // A change since the last check, such as a drone coming back, still belongs in the record.
+    this.noteDrones(this.opts.droneReadings?.() ?? []);
     const endedAt = this.now().toISOString();
     r.incident.status = 'ended';
     r.incident.endedAt = endedAt;

@@ -1,4 +1,5 @@
-import { limits } from '../config';
+/** Rules that compare the screen with the data. */
+import { limits, type Limits3 } from '../config';
 import type { Screen } from '../screen/read';
 import type { Feed } from '../truth/feed';
 
@@ -26,30 +27,47 @@ export function sameDrone(s: Screen, feed: Feed, droneId: string): string[] {
     s.panel.lat !== null && s.panel.lon !== null && nearAny({ latitude: s.panel.lat, longitude: s.panel.lon }, feed.recentPositions(droneId)),
     `position ${s.panel.lat},${s.panel.lon} was not reported by ${droneId}`,
   );
-  const heading = Number.parseFloat(s.panel.heading_deg);
+  const compass = Number.parseFloat(s.panel.compass);
   const yaws = feed.samples(droneId, 'attitude').slice(-8).map((x) => Math.round(x.payload?.yaw));
-  need(Number.isNaN(heading) || yaws.some((y) => Math.abs(((heading - y + 540) % 360) - 180) <= 3), `compass ${heading} not among ${yaws}`);
+  need(Number.isNaN(compass) || yaws.some((y) => Math.abs(((compass - y + 540) % 360) - 180) <= 3), `compass ${compass} not among ${yaws}`);
   need(s.video.droneId === droneId, `video tile is for ${s.video.droneId}`);
   need(s.video.label.includes(drone.name), `video label "${s.video.label}"`);
   return wrong;
 }
 
-/** The freshness rule: what the age of the data allows the screen to say. */
-export function freshnessBreak(label: string, ageMs: number): string | null {
-  if (label === 'live' && ageMs > limits.liveMaxMs + limits.marginMs) return `labelled live with data ${Math.round(ageMs / 1000)} s old`;
-  if (label !== 'lost' && ageMs > limits.staleMaxMs + limits.marginMs) return `labelled ${label} with data ${Math.round(ageMs / 1000)} s old`;
-  return null;
+export type State = 'live' | 'delayed' | 'stale' | 'disconnected';
+
+/** The meaning of the published limits, applied by the tester itself. */
+export const stateFor = (ageMs: number, l: Limits3): State =>
+  ageMs <= l.liveMaxMs ? 'live' : ageMs <= l.delayedMaxMs ? 'delayed' : ageMs <= l.staleMaxMs ? 'stale' : 'disconnected';
+
+/**
+ * Every label that data may carry when its age was somewhere from one value to the other (the screen was read
+ * at some moment in between), allowing a margin for screens and clocks.
+ */
+export function allowedStates(ageMs: number, l: Limits3, otherAgeMs = ageMs): State[] {
+  const order: State[] = ['live', 'delayed', 'stale', 'disconnected'];
+  const youngest = Math.max(0, Math.min(ageMs, otherAgeMs) - limits.marginMs);
+  const oldest = Math.max(ageMs, otherAgeMs) + limits.marginMs;
+  return order.slice(order.indexOf(stateFor(youngest, l)), order.indexOf(stateFor(oldest, l)) + 1);
 }
 
-/** Applies the rule to every place a drone's freshness is shown. */
-export function freshnessBreaks(s: Screen, feed: Feed): string[] {
-  const shown = [
+/** How old each drone's data is now. Take it before reading a screen. */
+export const droneAges = (feed: Feed): Map<string, number> => new Map(feed.drones.map((d) => [d.id, feed.age(d.id)]));
+
+/** Every place on screen where a drone's freshness is shown. */
+export function droneLabels(s: Screen): { where: string; id: string; label: string }[] {
+  return [
     ...s.rows.map((r) => ({ where: 'device list', id: r.id, label: r.freshness })),
     ...s.map.filter((m) => m.kind === 'drone' && m.freshness).map((m) => ({ where: 'map', id: m.id, label: m.freshness! })),
     ...(s.panel.droneId && s.panel.freshness ? [{ where: 'panel', id: s.panel.droneId, label: s.panel.freshness }] : []),
   ];
-  return shown.flatMap(({ where, id, label }) => {
-    const broken = freshnessBreak(label, feed.age(id));
-    return broken ? [`${id} on the ${where} ${broken}`] : [];
+}
+
+export function freshnessBreaks(s: Screen, feed: Feed, l: Limits3, before: Map<string, number>): string[] {
+  return droneLabels(s).flatMap(({ where, id, label }) => {
+    const age = feed.age(id);
+    const allowed = allowedStates(age, l, before.get(id));
+    return allowed.includes(label as State) ? [] : [`${id} on the ${where} says ${label} with data ${(age / 1000).toFixed(1)} s old (allowed: ${allowed.join('/')})`];
   });
 }

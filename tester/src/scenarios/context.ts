@@ -2,7 +2,9 @@
 import { limits } from '../config';
 import { observe, until } from '../harness/wait';
 import { Observer } from '../truth/observer';
-import { User } from '../users/user';
+import { launch } from '../users/browser';
+import { User, type UserOptions } from '../users/user';
+import type { Browser } from 'playwright-core';
 import type { Check, World } from './types';
 
 /** Thrown when continuing would be pointless; the failed check is already recorded. */
@@ -10,6 +12,13 @@ export class Stop extends Error {}
 
 let counter = 0;
 const runTag = Date.now().toString(36);
+
+/** The recurring cast. Each has their own place, so locations can be told apart. */
+const people: Record<string, UserOptions> = {
+  Ravi: { location: { latitude: 18.5611, longitude: 73.6951 } },
+  Priya: { location: { latitude: 18.5616, longitude: 73.6957 } },
+  Chief: { phone: true, location: { latitude: 18.5607, longitude: 73.6946 } },
+};
 
 export class Context {
   checks: Check[] = [];
@@ -20,6 +29,7 @@ export class Context {
   unsure: string[] = [];
   users: User[] = [];
   observers: Observer[] = [];
+  private browsers: Browser[] = [];
   /** Until the scenario's own actions start, a time-out means the environment, not the product. */
   inSetup = true;
 
@@ -67,33 +77,50 @@ export class Context {
     return this.check(name, r.ok, expected, r.value);
   }
 
-  async observer(): Promise<Observer> {
-    const o = await Observer.create(this.token('qa'));
-    this.observers.push(o);
-    return o;
-  }
-
-  async user(name: string): Promise<User> {
-    const u = await User.open(this.world.browser, name, this.trace);
+  /**
+   * `ownBrowser` for anyone who will be cut off: in Chrome, taking one context offline also affects
+   * the other contexts of the same browser.
+   */
+  async user(name: string, options: UserOptions & { ownBrowser?: boolean } = {}): Promise<User> {
+    let browser = this.world.browser;
+    if (options.ownBrowser) {
+      browser = await launch();
+      this.browsers.push(browser);
+    }
+    const u = await User.open(browser, name, { ...people[name], ...options, trace: this.trace });
     this.users.push(u);
     return u;
   }
 
-  /** A new incident with these people already inside. */
-  async room(...names: string[]): Promise<{ observer: Observer; users: User[]; ids: string[] }> {
-    const observer = await this.observer();
-    const users: User[] = [];
-    const ids: string[] = [];
-    for (const name of names) {
-      const user = await this.user(name);
-      ids.push(await user.join(observer.incidentId));
+  /** The tester joins as one more participant. */
+  async observer(inviteToken: string, name = 'Observer'): Promise<Observer> {
+    const o = await Observer.join(inviteToken, name);
+    this.observers.push(o);
+    return o;
+  }
+
+  /**
+   * A new incident: Ravi starts it on screen, the tester joins through the same link to listen,
+   * and the named others join by link.
+   */
+  async room(others: string[] = [], options: Record<string, UserOptions & { ownBrowser?: boolean }> = {}) {
+    const ravi = await this.user('Ravi', options.Ravi);
+    const link = await ravi.start(this.token('incident'));
+    const token = link.split('/join/')[1];
+    const observer = await this.observer(token);
+    const users: User[] = [ravi];
+    const ids: string[] = [(await ravi.session()).participantId];
+    for (const name of others) {
+      const user = await this.user(name, options[name]);
+      ids.push(await user.join(link, name === 'Priya' ? 'drone_operator' : 'field'));
       users.push(user);
     }
-    return { observer, users, ids };
+    return { link, token, observer, users, ids, ravi };
   }
 
   async cleanup(): Promise<void> {
+    for (const o of this.observers) o.close();
     for (const u of this.users) await u.close().catch(() => undefined);
-    for (const o of this.observers) await o.close().catch(() => undefined);
+    for (const b of this.browsers) await b.close().catch(() => undefined);
   }
 }

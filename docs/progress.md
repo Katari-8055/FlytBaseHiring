@@ -15,7 +15,7 @@ If you are asked to "continue", resume from the first unchecked item.
   - [x] 1.8 drone detail
   - [x] vitest for every new rule
 - [x] Stage 2: bug flags (16) and docs/bugs.md
-- [ ] Stage 3: tester
+- [x] Stage 3: tester
 - [ ] Stage 4: matrix run
 - [ ] Stage 5: extras
   - [ ] 5.1 delivery visibility and urgent message

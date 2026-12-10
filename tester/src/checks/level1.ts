@@ -1,11 +1,7 @@
-import type { Screen } from '../screen/read';
-
+/** Rules about what one user sees. */
 export const countNamed = (people: { name: string }[], name: string) => people.filter((p) => p.name === name).length;
 
 export const countText = (items: { text: string }[], token: string) => items.filter((i) => i.text.includes(token)).length;
-
-/** Is this thing shown to the user as done (not merely "on its way")? */
-export const shownAsDone = (s: Screen, token: string) => countText(s.messages, token) + countText(s.pins, token);
 
 export interface Box {
   name: string;

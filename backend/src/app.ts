@@ -52,6 +52,7 @@ export function createApp(opts: AppOptions) {
     onLive: (incidentId, message, presentIds) => {
       for (const id of presentIds) sendTo(incidentId, id, message);
     },
+    droneReadings: () => watcher.readings(Date.now()),
     // Everyone still inside gets the event on their own topic, filtered for them; someone who left is cut off.
     onEvent: (incidentId, event, presentIds) => {
       // BUG dm_leak: one person who was not addressed is also sent the private message.

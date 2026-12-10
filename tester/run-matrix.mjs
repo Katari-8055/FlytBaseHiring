@@ -4,6 +4,8 @@
  *   node tester/run-matrix.mjs --healthy=3                 three runs with nothing switched on (full)
  *   node tester/run-matrix.mjs --bugs=name:level,name:level  one quick run per name
  *   node tester/run-matrix.mjs --together=name,name,name   one quick run with several on
+ *   node tester/run-matrix.mjs --all                       one quick run for every flag listed in docs/bugs.md
+ *   add --save to write the table to docs/matrix-results.md
  *
  * Only this runner knows what it switched on. The tester is started without that information:
  * the variables are removed from its environment and its output folder is just "run-01".
@@ -20,12 +22,16 @@ const tsx = join(dirname(createRequire(import.meta.url).resolve('tsx/package.jso
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 const runs = [];
+/** Flag, level and requirement, from the table in docs/bugs.md. Only this runner reads it. */
+const known = [...readFileSync(join(root, 'docs', 'bugs.md'), 'utf8').matchAll(/^\| \d+ \| `([a-z_]+)` \| (\d) \| ([^|]+?) \|/gm)].map((m) => ({ flags: m[1], level: m[2], requirement: m[3] }));
 for (let i = 1; i <= Number(arg('healthy') ?? 0); i++) runs.push({ flags: '', level: '-', full: !process.argv.includes('--quick') });
 for (const item of (arg('bugs') ?? '').split(',').filter(Boolean)) {
   const [flags, level = '?'] = item.split(':');
   runs.push({ flags, level, full: false });
 }
-if (arg('together')) runs.push({ flags: arg('together'), level: 'mix', full: false });
+if (arg('together')) for (const group of arg('together').split(';')) runs.push({ flags: group, level: 'mix', full: false });
+if (process.argv.includes('--all')) for (const b of known) runs.push({ ...b, full: false });
+for (const run of runs) run.requirement ??= known.filter((k) => run.flags.split(',').includes(k.flags)).map((k) => k.requirement).join('; ') || '-';
 if (!runs.length) {
   console.log('Nothing to run. See the comment at the top of this file.');
   process.exit(2);
@@ -38,7 +44,7 @@ const compose = (args, bugs) =>
   spawnSync('docker', ['compose', '-f', 'docker-compose.yml', ...args], { cwd: root, env: { ...process.env, BUGS: bugs }, encoding: 'utf8' });
 
 async function startApp(flags) {
-  const up = compose(['up', '-d', '--force-recreate', 'backend', 'frontend'], flags);
+  const up = compose(['up', '-d', '--force-recreate', '--no-deps', 'backend', 'frontend'], flags);
   if (up.status !== 0) throw new Error(`could not start the app: ${up.stderr.slice(-600)}`);
   const end = Date.now() + 90_000;
   while (Date.now() < end) {
@@ -78,6 +84,7 @@ for (const [index, run] of runs.entries()) {
     run: name,
     flags: run.flags,
     level: run.level,
+    requirement: run.requirement,
     verdict: report.verdict,
     seconds: Math.round((Date.now() - began) / 1000),
     aiCalls: report.ai.calls,
@@ -97,15 +104,17 @@ for (const [index, run] of runs.entries()) {
 await startApp('');
 
 const row = (cells) => `| ${cells.join(' | ')} |`;
+const clean = (s) => String(s).replace(/\|/g, '/').replace(/\s+/g, ' ');
 const table = [
-  row(['switched on', 'level', 'verdict', 'caught by', 'evidence', 'inconclusive', 'seconds']),
-  row(Array(7).fill('---')),
+  row(['bug', 'level', 'requirement', 'caught?', 'which scenario caught it (first failed check)', 'evidence', 'inconclusive', 'seconds']),
+  row(Array(8).fill('---')),
   ...results.map((r) =>
     row([
-      r.flags || '(nothing)',
+      r.flags || '(none)',
       r.level,
-      r.verdict,
-      r.failed.map((f) => `${f.id}: ${f.checks[0]}`).join('<br>') || '-',
+      r.requirement,
+      r.flags ? (r.verdict === 'UNHEALTHY' ? 'yes' : `NO (${r.verdict})`) : r.verdict,
+      r.failed.map((f) => clean(`${f.id}: ${f.checks[0]}`)).join('<br>') || '-',
       r.failed[0]?.evidence.replace(/\\/g, '/') ?? '-',
       r.inconclusive.map((i) => i.id).join(', ') || '-',
       r.seconds,
@@ -113,4 +122,7 @@ const table = [
   ),
 ].join('\n');
 writeFileSync(join(out, 'matrix.md'), `${table}\n\nAI judge calls: ${results.reduce((s, r) => s + r.aiCalls, 0)}\n`);
+if (process.argv.includes('--save')) {
+  writeFileSync(join(root, 'docs', 'matrix-results.md'), `# Matrix results\n\nRun by \`tester/run-matrix.mjs\` on ${new Date().toISOString().slice(0, 16)} UTC. The tester is told nothing about the flags.\n\n${table}\n`);
+}
 console.log(`\n${table}\n\nSaved: ${join(out, 'matrix.md')}`);

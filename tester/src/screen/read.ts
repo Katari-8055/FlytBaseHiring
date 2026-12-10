@@ -5,13 +5,15 @@ export interface Screen {
   sync: string | null;
   status: string | null;
   participantId: string | null;
-  connection: string | null;
+  lastSeq: number;
   error: string | null;
-  participants: { id: string; name: string; self: boolean }[];
+  endedNotice: boolean;
+  participants: { id: string; name: string; self: boolean; presence: string; role: string; freshness: string; lat: number | null; lon: number | null }[];
   pins: { id: string; text: string }[];
-  messages: { id: string; text: string; private: boolean }[];
-  pending: { id: string; text: string; state: string }[];
-  pinForm: string | null;
+  areas: { id: string; text: string; status: string }[];
+  messages: { id: string; text: string; private: boolean; delivery: string }[];
+  pending: { id: string; text: string; delivery: string }[];
+  draft: string | null;
   rows: { id: string; freshness: string }[];
   panel: {
     droneId: string | null;
@@ -19,14 +21,16 @@ export interface Screen {
     shownId: string;
     dock: string;
     freshness: string | null;
+    positionFreshness: string | null;
     lat: number | null;
     lon: number | null;
     battery: string;
-    heading_deg: string;
+    compass: string;
     fields: Record<string, string>;
   };
-  video: { droneId: string | null; label: string; status: string; badge: string };
-  map: { id: string; kind: string; lat: number; lon: number; freshness: string | null; selected: boolean }[];
+  video: { droneId: string | null; label: string; status: string; freshness: string | null };
+  map: { id: string; kind: string; lat: number; lon: number; freshness: string | null; selected: boolean; areaStatus: string | null }[];
+  timeline: { seq: number; type: string; what: string }[];
   review: { seq: number; type: string; time: string; who: string; what: string }[];
 }
 
@@ -37,6 +41,13 @@ export function readScreen(page: Page): Promise<Screen> {
     const byId = (id: string) => all(`[data-testid="${id}"]`);
     const text = (el: Element | null | undefined) => el?.textContent?.trim() ?? '';
     const num = (v: string | undefined) => (v === undefined || v === '' ? null : Number(v));
+    const entry = (el: HTMLElement) => ({
+      seq: Number(el.dataset.eventSeq),
+      type: el.dataset.eventType ?? '',
+      time: el.querySelector('time')?.getAttribute('datetime') ?? '',
+      who: text(el.querySelector('strong')),
+      what: text(el.querySelector('span')),
+    });
     const bar = one('incident-bar');
     const panel = one('drone-panel');
     const video = one('video-tile');
@@ -44,43 +55,52 @@ export function readScreen(page: Page): Promise<Screen> {
       sync: bar?.dataset.sync ?? null,
       status: bar?.dataset.incidentStatus ?? null,
       participantId: bar?.dataset.participantId ?? null,
-      connection: one('incident-connection')?.dataset.connection ?? null,
+      lastSeq: Number(bar?.dataset.lastSeq ?? 0),
       error: one('incident-error') ? text(one('incident-error')) : null,
+      endedNotice: !!one('incident-ended-notice'),
       participants: byId('participant-row').map((el) => ({
         id: el.dataset.participantId!,
-        name: text(el.querySelector('.incident-name')).replace(/you$/, ''),
+        name: text(one('participant-name', el)),
         self: el.dataset.self === 'true',
+        presence: el.dataset.presence ?? '',
+        role: el.dataset.role ?? '',
+        freshness: el.dataset.freshness ?? '',
+        lat: num(el.dataset.lat),
+        lon: num(el.dataset.lon),
       })),
       pins: byId('pin-row').map((el) => ({ id: el.dataset.pinId!, text: text(el) })),
+      areas: byId('area-row').map((el) => ({ id: el.dataset.areaId!, text: text(el), status: el.dataset.areaStatus ?? '' })),
       messages: all('[data-testid="chat-list"] [data-testid="chat-message"]').map((el) => ({
         id: el.dataset.messageId!,
         text: text(el.querySelector('.message-text')),
         private: el.dataset.private === 'true',
+        delivery: el.dataset.delivery ?? '',
       })),
       pending: byId('chat-pending').map((el) => ({
         id: el.dataset.messageId!,
         text: text(el.querySelector('.message-text')),
-        state: el.dataset.state!,
+        delivery: el.dataset.delivery ?? '',
       })),
-      pinForm: one('pin-form')?.dataset.state ?? null,
-      rows: all('li[data-testid^="device-row-"]').map((el) => ({ id: el.dataset.droneId!, freshness: el.dataset.freshness! })),
+      draft: (one('pin-form') ?? one('area-form'))?.dataset.state ?? null,
+      rows: all('li[data-testid^="device-row-"]').map((el) => ({ id: el.dataset.droneId!, freshness: el.dataset.freshness ?? '' })),
       panel: {
         droneId: panel?.dataset.droneId ?? null,
         heading: text(panel?.querySelector('h2 span')),
         shownId: text(one('drone-id')),
         dock: text(one('drone-dock')),
         freshness: panel?.dataset.freshness ?? null,
+        positionFreshness: panel?.dataset.positionFreshness ?? null,
         lat: num(panel?.dataset.lat),
         lon: num(panel?.dataset.lon),
         battery: text(one('telemetry-battery')),
-        heading_deg: text(one('telemetry-heading')),
+        compass: text(one('telemetry-heading')),
         fields: Object.fromEntries(byId('drone-field').map((el) => [el.dataset.key!, text(el.querySelector('dd'))])),
       },
       video: {
         droneId: video?.dataset.droneId ?? null,
         label: text(video?.querySelector('.video-header span')),
         status: video?.dataset.videoStatus ?? '',
-        badge: text(one('video-state')),
+        freshness: video?.dataset.freshness ?? null,
       },
       map: byId('map-entity').map((el) => ({
         id: el.dataset.entityId!,
@@ -89,14 +109,10 @@ export function readScreen(page: Page): Promise<Screen> {
         lon: Number(el.dataset.lon),
         freshness: el.dataset.freshness ?? null,
         selected: el.dataset.selected === 'true',
+        areaStatus: el.dataset.areaStatus ?? null,
       })),
-      review: byId('review-entry').map((el) => ({
-        seq: Number(el.dataset.eventSeq),
-        type: el.dataset.eventType!,
-        time: el.querySelector('time')?.getAttribute('datetime') ?? '',
-        who: text(el.querySelector('strong')),
-        what: text(el.querySelector('span')),
-      })),
+      timeline: byId('timeline-entry').map(entry),
+      review: byId('review-entry').map(entry),
     };
   });
 }

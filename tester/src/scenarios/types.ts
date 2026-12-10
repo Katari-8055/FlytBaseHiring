@@ -9,6 +9,8 @@ export interface Scenario {
   level: 1 | 2 | 3;
   /** 1 hard check, 2 fault injected, 3 may ask the AI judge. */
   layer: 1 | 2 | 3;
+  /** The requirement or moment of section 6 this checks. */
+  requirement: string;
   intent: string;
   preconditions: string;
   actions: string;

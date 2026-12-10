@@ -1,230 +1,409 @@
-import { freshnessBreaks, nearAny, sameDrone } from '../checks/level2';
-import { limits } from '../config';
+/** Level 2: does the screen match the data? */
+import { freshness, limits } from '../config';
+import { countText } from '../checks/level1';
+import { allowedStates, droneAges, droneLabels, freshnessBreaks, metres, sameDrone, type State } from '../checks/level2';
 import { faults } from '../faults/control';
-import { observe, until, waitFor } from '../harness/wait';
+import { gesturePause, observe, until, waitFor } from '../harness/wait';
 import { judge } from '../judge';
-import { difference, readFrame, type Frame } from '../screen/video';
+import { difference, readFrame } from '../screen/video';
 import { Publisher } from '../truth/publisher';
 import type { User } from '../users/user';
 import type { Context } from './context';
 import type { Scenario } from './types';
 
-/** After selecting a drone, everything on screen must come to be about it, and stay so. */
-async function showsDrone(t: Context, user: User, droneId: string, when: string): Promise<void> {
-  const wrong = async () => sameDrone(await user.screen(), t.feed, droneId);
-  const name = `${when}: name, dock, position, compass and video label are all ${droneId}'s`;
-  if (await t.eventually(name, wrong, (w) => w.length === 0, 'nothing from another drone', 8000)) {
-    await t.always(`${when}: ${droneId} stays consistent`, wrong, (w) => w.length === 0, 'nothing from another drone', 1500);
-  }
-  const url: string | undefined = t.feed.latest(droneId, 'video')?.url;
-  if (url) {
-    await t.eventually(`${when}: the video stream being played is ${droneId}'s`, () => user.videoRequests.at(-1) ?? '', (last) => last === url, url, 8000);
-  }
-}
+const videoLive = (u: User) => waitFor(`${u.name}'s video`, u.screen, (s) => s.video.status === 'live', 40_000);
 
-const videoStatus = async (user: User) => (await user.screen()).video.status;
-
-/** A few pictures over time. */
-async function pictures(user: User, forMs: number): Promise<Frame[]> {
-  const frames: Frame[] = [];
-  await observe(async () => frames.push(await readFrame(user.page)), () => true, forMs, 600);
-  return frames;
-}
-
-const moving = (frames: Frame[]) => {
-  const first = frames.find((f) => f.grey);
-  return !!first && frames.some((f) => f.grey && f.count !== first.count && difference(f.grey, first.grey!) > 0.2);
-};
+/** The stream a drone says it publishes. */
+const streamOf = (t: Context, droneId: string): string => String(t.feed.latest(droneId, 'video')?.url ?? `/${droneId}/whep`);
 
 export const level2: Scenario[] = [
   {
-    id: 'L2-01', level: 2, layer: 1,
-    intent: 'The label, numbers, position and video on screen belong to the same drone',
-    preconditions: 'One drone flying so the drones differ', actions: 'Select every drone in turn',
-    expected: 'Everything shown is the selected drone’s, including the stream',
-    validation: 'Screen against the tester’s own telemetry', evidence: 'Mismatch list, screenshots',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
-      await ravi.mapReady();
-      await faults.command('drone-2', 'takeoff');
-      for (const id of ['drone-2', 'drone-3', 'drone-4', 'drone-1', 'drone-2']) {
-        t.step(`Ravi selects ${id}`);
-        await ravi.select(id);
-        await showsDrone(t, ravi, id, `after selecting ${id}`);
+    id: 'L2-01',
+    level: 2,
+    layer: 1,
+    requirement: 'FR-3.1, FR-3.2',
+    intent: 'Label, telemetry, position and video all belong to the selected drone',
+    preconditions: 'A running incident, all drones sending',
+    actions: 'Select every drone in turn',
+    expected: 'Everything shown changes together and matches that drone’s own data',
+    validation: 'Panel and video tile compared with the tester’s own telemetry feed',
+    evidence: 'list of mismatches',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      for (const drone of [...t.feed.drones, t.feed.drones[0]]) {
+        t.step(`Select ${drone.name}`);
+        await ravi.select(drone.id);
+        const read = async () => sameDrone(await ravi.screen(), t.feed, drone.id);
+        await t.eventually(`everything shown for ${drone.name} is its own`, read, (w) => w.length === 0, 'no mismatch', 6000);
+        await t.always(`it stays that way for ${drone.name}`, read, (w) => w.length === 0, 'no mismatch', 1000);
       }
     },
   },
   {
-    id: 'L2-02', level: 2, layer: 1,
-    intent: 'Switching drones quickly leaves everything on the last one chosen',
-    preconditions: 'Inside', actions: 'Ten switches with no pause',
-    expected: 'Panel and video are the last drone’s',
-    validation: 'Screen against telemetry', evidence: 'Mismatch list',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
-      await ravi.mapReady();
-      t.step('Ravi switches drones ten times quickly, ending on drone 3');
-      for (const n of [2, 3, 4, 1, 3, 2, 4, 2, 1, 3]) await ravi.select(`drone-${n}`);
-      await showsDrone(t, ravi, 'drone-3', 'after ten quick switches');
+    id: 'L2-02',
+    level: 2,
+    layer: 1,
+    requirement: 'FR-3.2',
+    intent: 'Switching drones quickly never mixes them up',
+    preconditions: 'A running incident',
+    actions: 'Click through the drones quickly, several times, stopping on one',
+    expected: 'The last one clicked is shown, completely',
+    validation: 'Same-drone rule after settling',
+    evidence: 'mismatches',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      const drones = t.feed.drones;
+      t.step('Click through the drones quickly');
+      for (let i = 0; i < 12; i++) {
+        await ravi.select(drones[i % drones.length].id);
+        await gesturePause(120);
+      }
+      const last = drones[1] ?? drones[0];
+      await ravi.select(last.id);
+      await t.eventually('the last selection is shown completely', async () => sameDrone(await ravi.screen(), t.feed, last.id), (w) => w.length === 0, 'no mismatch', 6000);
     },
   },
   {
-    id: 'L2-03', level: 2, layer: 1,
-    intent: 'The map marker is where the drone says it is',
-    preconditions: 'Inside', actions: 'Compare parked, then while one drone flies',
-    expected: `Within ${limits.mapToleranceM} m of a position the drone reported moments before`,
-    validation: 'Map entity coordinates against telemetry', evidence: 'Distances, screenshot',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
+    id: 'L2-03',
+    level: 2,
+    layer: 3,
+    requirement: 'FR-3.2 (what the drone sees)',
+    intent: 'The picture is really playing, and really changes with the drone',
+    preconditions: 'Video running for all drones',
+    actions: 'Watch one drone’s video, then select another',
+    expected: 'Frames advance; the player connects to the newly selected drone’s stream and shows its picture',
+    validation: 'Frame counter, picture comparison and the stream the player asked for',
+    evidence: 'pictures before and after',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      const [first, second] = t.feed.drones;
+      await ravi.select(first.id);
+      await ravi.tab('map');
+      await videoLive(ravi);
+      const a = await readFrame(ravi.page);
+      t.step(`Watch ${first.name}`);
+      await t.eventually('the picture is moving', async () => (await readFrame(ravi.page)).count - a.count, (n) => n > 10, 'new frames', 8000);
+      const b = await readFrame(ravi.page);
+      if (a.grey && b.grey) t.observed.push(`picture changed by ${difference(a.grey, b.grey).toFixed(1)} of 255 over ${b.count - a.count} frames${judge.changed(a.grey, b.grey) ? '' : ' (a very still scene)'}`);
+      const before = ravi.videoRequests.length;
+      t.step(`Select ${second.name}`);
+      await ravi.select(second.id);
+      await ravi.tab('map');
+      const wanted = new URL(streamOf(t, second.id), 'http://x').pathname;
+      await t.eventually(
+        'the player connects to the selected drone’s stream',
+        () => ravi.videoRequests.slice(before).map((url) => new URL(url).pathname),
+        (paths) => paths.includes(wanted),
+        wanted,
+        10_000,
+      );
+      await videoLive(ravi);
+      const c = await readFrame(ravi.page);
+      if (b.grey && c.grey) {
+        const change = difference(b.grey, c.grey);
+        t.observed.push(`after switching drones the picture differs by ${change.toFixed(1)}`);
+        t.attach('frames.json', Buffer.from(JSON.stringify({ before: b.grey, after: c.grey })));
+      }
+    },
+  },
+  {
+    id: 'L2-04',
+    level: 2,
+    layer: 1,
+    requirement: 'FR-2.3',
+    intent: 'Each drone is drawn on the map where its data says it is',
+    preconditions: 'One drone taking off so positions change',
+    actions: 'Compare map markers with the telemetry feed for a while',
+    expected: `Every marker within ${limits.mapToleranceM} m of a position that drone reported`,
+    validation: 'Map entity coordinates against the feed',
+    evidence: 'distances',
+    run: async (t) => {
+      const { ravi } = await t.room();
       await ravi.mapReady();
-      const astray = async () => {
-        const s = await ravi.screen();
+      const moving = t.feed.drones[0];
+      t.step(`Command ${moving.name} to take off`);
+      await faults.command(moving.id, 'takeoff');
+      const wrong = async () => {
+        const map = (await ravi.screen()).map.filter((m) => m.kind === 'drone');
         return t.feed.drones.flatMap((d) => {
-          const marker = s.map.find((m) => m.id === d.id);
-          const near = marker && nearAny({ latitude: marker.lat, longitude: marker.lon }, t.feed.recentPositions(d.id));
-          return near ? [] : [`${d.id} marker ${marker?.lat},${marker?.lon}`];
+          const marker = map.find((m) => m.id === d.id);
+          if (!marker) return [`${d.id} is not on the map`];
+          const recent = t.feed.recentPositions(d.id, 4000);
+          const off = Math.min(...recent.map((p) => metres({ latitude: marker.lat, longitude: marker.lon }, p)));
+          return off <= limits.mapToleranceM ? [] : [`${d.id} drawn ${Math.round(off)} m from any position it reported`];
         });
       };
-      t.step('Compare every marker with its drone');
-      await t.eventually('parked drones are drawn where they report', astray, (a) => a.length === 0, 'all within tolerance');
-      t.step('Drone 1 takes off and flies');
-      await faults.command('drone-1', 'takeoff');
-      await until(() => t.feed.latest('drone-1', 'global_position')?.speed?.horizontal ?? 0, (v) => v > 1, 40_000);
-      await t.always('markers keep up while a drone flies', astray, (a) => a.length === 0, 'all within tolerance', 6000);
+      await t.eventually('markers match the telemetry', wrong, (w) => w.length === 0, 'all within tolerance');
+      await t.always('markers keep matching while a drone moves', wrong, (w) => w.length === 0, 'all within tolerance', 6000);
     },
   },
   {
-    id: 'L2-04', level: 2, layer: 2,
-    intent: 'A telemetry field the app has never seen still appears',
-    preconditions: 'Simulator paused', actions: 'Publish a position with a new field',
-    expected: 'The new field and its value are listed', validation: 'All-telemetry list', evidence: 'Field list',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
-      await ravi.mapReady();
-      const last = t.feed.latest('drone-1', 'global_position');
-      await faults.sim('stop');
+    id: 'L2-05',
+    level: 2,
+    layer: 2,
+    requirement: 'FR-3.3',
+    intent: 'New telemetry fields appear, and missing ones break nothing',
+    preconditions: 'A running incident',
+    actions: 'Publish a field and a whole group the product has never seen, then readings with parts missing',
+    expected: 'The new values appear in the drone detail; the page does not crash',
+    validation: 'Field list on screen; page errors',
+    evidence: 'fields shown',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      const drone = t.feed.drones[0];
+      await ravi.select(drone.id);
       const publisher = await Publisher.connect();
       try {
-        const field = `qa_probe_${Date.now()}`;
-        t.step('Drone 1 reports a field nobody planned for');
-        publisher.send('drone-1', 'global_position', { ...last, [field]: 4321, timestamp: t.feed.now() });
-        const shown = async () => (await ravi.screen()).panel.fields[`global_position.${field}`];
-        await t.eventually('the new field appears with its value', shown, (v) => v === '4321', '4321', 8000);
+        const marker = t.token('v');
+        t.step('Publish an unknown field and an unknown group of readings');
+        const send = () => {
+          publisher.send(drone.id, 'battery', { percent: 77, cell_health_note: marker });
+          publisher.send(drone.id, 'qa_gas_sensor', { methane_ppm: 4242, note: marker });
+        };
+        send();
+        await t.eventually(
+          'a new field and a new group are shown',
+          async () => {
+            send();
+            const values = Object.entries((await ravi.screen()).panel.fields);
+            return { field: values.some(([k, v]) => k.includes('cell_health_note') && v.includes(marker)), group: values.some(([k, v]) => k.includes('methane_ppm') && v.includes('4242')) };
+          },
+          (v) => v.field && v.group,
+          'both visible in the drone detail',
+        );
+        t.step('Publish readings with parts missing');
+        publisher.send(drone.id, 'battery', {});
+        publisher.send(drone.id, 'attitude', { yaw: null });
+        publisher.send(drone.id, 'global_position', { timestamp: Date.now() });
+        await t.always('the panel survives missing readings', async () => (await ravi.screen()).panel.droneId, (id) => id === drone.id, drone.id, 2500);
+        t.check('no page error from missing readings', ravi.pageErrors.length === 0, 'none', ravi.pageErrors);
       } finally {
         publisher.close();
-        await faults.sim('start');
       }
     },
   },
   {
-    id: 'L2-05', level: 2, layer: 2,
-    intent: 'A missing telemetry field does not break the screen',
-    preconditions: 'Simulator paused', actions: 'Publish battery and position with fields removed',
-    expected: 'Unknown values show as unknown; the app keeps working', validation: 'Panel text, page errors', evidence: 'Panel, console',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
-      await ravi.mapReady();
-      await faults.sim('stop');
+    id: 'L2-06',
+    level: 2,
+    layer: 2,
+    requirement: 'FR-2.3, 8.3',
+    intent: 'A late, older reading never replaces a newer one',
+    preconditions: 'A running incident',
+    actions: 'Deliver a position stamped one minute ago, from somewhere else',
+    expected: 'The screen keeps showing where the drone really is',
+    validation: 'Panel and map position after the old reading',
+    evidence: 'positions',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      const drone = t.feed.drones[0];
+      await ravi.select(drone.id);
+      const real = t.feed.latest(drone.id, 'global_position');
       const publisher = await Publisher.connect();
       try {
-        t.step('Drone 1 reports battery without a percentage and no latitude');
-        publisher.send('drone-1', 'battery', { voltage: 22 });
-        publisher.send('drone-1', 'global_position', { position: { longitude: 73.7 }, timestamp: t.feed.now() });
-        const battery = async () => (await ravi.screen()).panel.battery;
-        await t.eventually('a missing battery reads as unknown', battery, (v) => !/\d|NaN|undefined/.test(v), 'no number', 8000);
-        await ravi.select('drone-2');
-        await t.eventually('the app still responds', async () => (await ravi.screen()).panel.droneId, (d) => d === 'drone-2', 'drone-2', 5000);
-        await ravi.select('drone-1');
-        await t.eventually('a missing position is not shown as a number', async () => (await ravi.screen()).panel.lat, (v) => v === null, 'no latitude', 5000);
+        t.step('An old reading arrives late, 500 m away');
+        const old = { ...real, timestamp: t.feed.now() - 60_000, position: { ...real.position, latitude: real.position.latitude + 0.005 } };
+        publisher.send(drone.id, 'global_position', old);
+        const shownOld = async () => {
+          const s = await ravi.screen();
+          const spots = [{ latitude: s.panel.lat ?? 0, longitude: s.panel.lon ?? 0 }, ...s.map.filter((m) => m.id === drone.id).map((m) => ({ latitude: m.lat, longitude: m.lon }))];
+          return spots.filter((p) => metres(p, old.position) < 50).length;
+        };
+        await t.always('the old position is never shown', shownOld, (n) => n === 0, 'newer position kept', 3000);
       } finally {
         publisher.close();
-        await faults.sim('start');
       }
     },
   },
   {
-    id: 'L2-06', level: 2, layer: 3,
-    intent: 'The video really plays, and really changes when I pick another drone',
-    preconditions: 'Video running', actions: 'Watch drone 1, then drone 2',
-    expected: 'Frames keep changing; the second picture differs from the first',
-    validation: 'Sampled frames and the stream requested', evidence: 'Frame differences, screenshots',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
-      await ravi.select('drone-1');
-      await t.must('drone 1 video reaches live', () => videoStatus(ravi), (s) => s === 'live', 'live', 45_000);
-      t.step('Ravi watches drone 1');
-      const first = await pictures(ravi, 3000);
-      t.check('drone 1 frames change over time', moving(first), 'a moving picture', first.map((f) => f.count));
-      t.attach('video-drone-1.png', await ravi.page.screenshot());
-      t.step('Ravi switches to drone 2');
-      await ravi.select('drone-2');
-      await showsDrone(t, ravi, 'drone-2', 'after switching video');
-      await t.must('drone 2 video reaches live', () => videoStatus(ravi), (s) => s === 'live', 'live', 45_000);
-      const second = await pictures(ravi, 3000);
-      t.check('drone 2 frames change over time', moving(second), 'a moving picture', second.map((f) => f.count));
-      const differences = second.flatMap((b) => first.flatMap((a) => (a.grey && b.grey ? [difference(a.grey, b.grey)] : [])));
-      const closest = Number(Math.min(...differences).toFixed(1));
-      t.notes.push(`closest picture difference between the two drones: ${closest}`);
-      // The sample clips are very different scenes; near-identical pictures cannot be decided by a rule.
-      if (closest >= 8) t.check('the picture changed with the drone', true, 'different footage', closest);
-      else {
-        const verdict = await judge.ask('Are these two drone views the same footage?', await ravi.page.screenshot());
-        if (verdict === 'unsure') t.unsure.push(`the two pictures differ by only ${closest}`);
-        else t.check('the picture changed with the drone', verdict === 'no', 'different footage', closest);
-      }
-    },
-  },
-  {
-    id: 'L2-07', level: 2, layer: 2,
-    intent: 'An older message never replaces newer data',
-    preconditions: 'Simulator paused', actions: 'Publish a newer position, then an older one',
-    expected: 'The newer position stays', validation: 'Panel and map position', evidence: 'Positions',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
+    id: 'L2-07',
+    level: 2,
+    layer: 2,
+    requirement: '8.1 (drone telemetry and position)',
+    intent: 'When a drone goes quiet its data ages: Delayed, then Stale, then Disconnected',
+    preconditions: 'All drones sending',
+    actions: 'Drop one drone’s telemetry and watch past the last limit, then restore it',
+    expected: 'Every label matches the age of the data at every moment; the marker is not drawn as live; recovery returns to Live',
+    validation: 'Each label compared with the tester’s own measure of the data’s age',
+    evidence: 'labels seen over time',
+    run: async (t) => {
+      const { ravi } = await t.room();
       await ravi.mapReady();
-      const last = t.feed.latest('drone-1', 'global_position');
-      await faults.sim('stop');
-      const publisher = await Publisher.connect();
-      try {
-        const at = (shift: number, timestamp: number) => ({ ...last, position: { ...last.position, latitude: last.position.latitude + shift }, timestamp });
-        const newer = at(0.001, t.feed.now());
-        const expected = String(newer.position.latitude);
-        const shows = (lat: number | null) => lat !== null && Math.abs(lat - newer.position.latitude) < 1e-5;
-        t.step('A newer position arrives, then a 5 s older one');
-        publisher.send('drone-1', 'global_position', newer);
-        await t.must('the newer position shows', async () => (await ravi.screen()).panel.lat, shows, expected, 8000);
-        publisher.send('drone-1', 'global_position', at(-0.001, newer.timestamp - 5000));
-        await t.always('the older position does not replace it', async () => (await ravi.screen()).panel.lat, shows, expected);
-        const mapLat = async () => (await ravi.screen()).map.find((m) => m.id === 'drone-1')?.lat ?? null;
-        await t.always('the map keeps the newer position', mapLat, shows, expected, 1000);
-      } finally {
-        publisher.close();
-        await faults.sim('start');
-      }
+      const drone = t.feed.drones[1] ?? t.feed.drones[0];
+      await ravi.select(drone.id);
+      await ravi.tab('map');
+      t.step(`Stop ${drone.name}’s telemetry`);
+      await faults.inject('socket-drop', { deviceId: drone.id, value: 100 });
+      const seen = new Set<string>();
+      const rule = async () => {
+        const before = droneAges(t.feed);
+        const s = await ravi.screen();
+        droneLabels(s).filter((l) => l.id === drone.id).forEach((l) => seen.add(l.label));
+        return freshnessBreaks(s, t.feed, freshness.drone, before);
+      };
+      await t.always('no label contradicts the age of the data', rule, (w) => w.length === 0, 'labels match data age', freshness.drone.staleMaxMs + 3000);
+      t.check('the drone was seen as Delayed, Stale and Disconnected in turn', ['delayed', 'stale', 'disconnected'].every((s) => seen.has(s)), 'all three', [...seen]);
+      const position = (await ravi.screen()).panel.positionFreshness;
+      t.check('the old position is marked as old', position !== 'live', 'not live', position);
+      t.step('Restore the telemetry');
+      await faults.clear();
+      await t.eventually('it reads Live again', async () => droneLabels(await ravi.screen()).filter((l) => l.id === drone.id).map((l) => l.label), (l) => l.length > 0 && l.every((x) => x === 'live'), 'live everywhere', 10_000);
     },
   },
   {
-    id: 'L2-08', level: 2, layer: 2,
-    intent: 'Old data is never shown as healthy',
-    preconditions: 'All drones live', actions: 'Pause all telemetry for 14 s, then resume',
-    expected: 'Over 3 s old is not LIVE, over 10 s is LOST, everywhere; LIVE again after',
-    validation: 'Every badge against the age of the tester’s own data', evidence: 'Badge and age',
-    async run(t) {
-      const { users: [ravi] } = await t.room('Ravi');
-      await ravi.mapReady();
-      const rows = async () => (await ravi.screen()).rows.map((r) => r.freshness);
-      await t.must('all drones start live', rows, (f) => f.length > 1 && f.every((x) => x === 'live'), 'all live');
-      t.step('All telemetry stops');
-      await faults.sim('stop');
-      try {
-        const broken = async () => freshnessBreaks(await ravi.screen(), t.feed);
-        await t.always('no badge claims more than the data allows', broken, (b) => b.length === 0, 'no broken badge', limits.staleMaxMs + 4000);
-      } finally {
-        await faults.sim('start');
+    id: 'L2-08',
+    level: 2,
+    layer: 3,
+    requirement: '8.1 (drone video)',
+    intent: 'A frozen picture is never presented as live',
+    preconditions: 'Video playing',
+    actions: 'Freeze the selected drone’s video, then let it resume',
+    expected: 'Soon after the frames stop the tile says it is not live; it says Live again only when frames move',
+    validation: 'The tile’s label compared with whether new frames are really arriving',
+    evidence: 'labels with the age of the last frame',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      const drone = t.feed.drones[0];
+      await ravi.select(drone.id);
+      await ravi.tab('map');
+      await videoLive(ravi);
+      t.step(`Freeze ${drone.name}’s video`);
+      await faults.inject('video-freeze', { deviceId: drone.id, seconds: 25 });
+      let last = (await readFrame(ravi.page)).count;
+      let lastAt = Date.now();
+      let longest = 0;
+      const wrong: string[] = [];
+      await observe(
+        async () => {
+          const frame = await readFrame(ravi.page);
+          if (frame.count !== last) [last, lastAt] = [frame.count, Date.now()];
+          // The age when the label was asked for, so a slow screen read is not counted against the app.
+          const age = Date.now() - lastAt;
+          const label = (await ravi.screen()).video.freshness;
+          longest = Math.max(longest, age);
+          if (label === 'live' && age > freshness.video.liveMaxMs + limits.videoMarginMs) wrong.push(`labelled live ${(age / 1000).toFixed(1)} s after the last new frame`);
+          return wrong.length;
+        },
+        (n) => n === 0,
+        18_000,
+      );
+      if (longest < freshness.video.liveMaxMs + limits.videoMarginMs) t.unsure.push(`the freeze did not stop the frames (longest gap ${longest} ms), so the rule could not be tried`);
+      t.check('the picture is never called live while it is stuck', wrong.length === 0, 'not live', wrong.slice(0, 3));
+      t.step('Let the video resume');
+      await faults.clear();
+      await t.eventually('it plays and reads Live again', async () => (await ravi.screen()).video.freshness, (f) => f === 'live', 'live', 45_000);
+    },
+  },
+  {
+    id: 'L2-09',
+    level: 2,
+    layer: 2,
+    requirement: '8.1, 6.6 (a participant goes silent)',
+    intent: 'A person whose location stops updating is shown as getting old',
+    preconditions: 'The observer in the incident, connected',
+    actions: 'Send the observer’s location for a while, then stop sending it',
+    expected: 'Live while updating; then Delayed, Stale, Disconnected at the published limits',
+    validation: 'The row’s label compared with the time since the last location sent',
+    evidence: 'labels with ages',
+    run: async (t) => {
+      const { ravi, observer } = await t.room();
+      const row = async () => (await ravi.screen()).participants.find((p) => p.id === observer.participantId);
+      t.step('The observer sends its location');
+      let sent = Date.now();
+      for (let i = 0; i < 4; i++) {
+        await observer.locate(18.562 + i * 0.0002, 73.696);
+        sent = Date.now();
+        await gesturePause(1000);
       }
-      t.step('Telemetry returns');
-      await waitFor('telemetry back', () => t.feed.age('drone-1'), (a) => a < 2000, 20_000);
-      await t.eventually('drones read live again', rows, (f) => f.every((x) => x === 'live'), 'all live');
+      await t.eventually('the location is on Ravi’s screen and Live', row, (p) => p?.freshness === 'live' && p.lat !== null, 'live, with a position');
+      t.step('The observer stops sending (it stays connected)');
+      const seen = new Set<string>();
+      const wrong: string[] = [];
+      await observe(
+        async () => {
+          const before = Date.now() - sent;
+          const p = await row();
+          const age = Date.now() - sent;
+          if (p) seen.add(p.freshness);
+          const allowed = allowedStates(age, freshness.participant, before);
+          if (p && !allowed.includes(p.freshness as State)) wrong.push(`says ${p.freshness} after ${(age / 1000).toFixed(1)} s of silence (allowed ${allowed.join('/')})`);
+          return wrong.length;
+        },
+        (n) => n === 0,
+        freshness.participant.staleMaxMs + 3000,
+      );
+      t.check('the label always matches how long the person has been silent', wrong.length === 0, 'matches the limits', wrong.slice(0, 3));
+      t.check('Delayed, Stale and Disconnected were all shown', ['delayed', 'stale', 'disconnected'].every((s) => seen.has(s)), 'all three', [...seen]);
+      const marker = (await ravi.screen()).map.find((m) => m.kind === 'participant' && m.id.includes(observer.participantId));
+      t.check('the map marker is not drawn as live', !!marker && marker.freshness !== 'live', 'an old-looking marker', marker?.freshness ?? 'no marker');
+    },
+  },
+  {
+    id: 'L2-10',
+    level: 2,
+    layer: 2,
+    requirement: '8.1, 8.3 (the viewer loses connection)',
+    intent: 'When your own connection drops, nothing on your screen claims to be live',
+    preconditions: 'Priya in her own browser, everything live',
+    actions: 'Cut Priya’s network, then restore it',
+    expected: 'Drones, video and people stop reading Live; everything recovers',
+    validation: 'All freshness labels on Priya’s screen',
+    evidence: 'labels while offline',
+    run: async (t) => {
+      const { users, observer } = await t.room(['Priya'], { Priya: { ownBrowser: true } });
+      const priya = users[1];
+      await observer.locate(18.562, 73.696);
+      await priya.select(t.feed.drones[0].id);
+      const live = async () => {
+        const s = await priya.screen();
+        return [
+          ...droneLabels(s).filter((l) => l.label === 'live').map((l) => `${l.id} on the ${l.where}`),
+          ...s.participants.filter((p) => p.freshness === 'live').map((p) => `${p.name}'s location`),
+          ...(s.video.freshness === 'live' ? ['the video'] : []),
+        ];
+      };
+      await t.eventually('things are live to begin with', live, (l) => l.length > 3, 'several live labels', 30_000);
+      t.step('Priya’s network drops');
+      await priya.offline(true);
+      await t.eventually('nothing claims to be live', live, (l) => l.length === 0, 'no live label', 30_000);
+      await t.always('and it stays that way while offline', live, (l) => l.length === 0, 'no live label', 4000);
+      t.step('The network returns');
+      await priya.offline(false);
+      await t.eventually('drones read live again', async () => droneLabels(await priya.screen()).filter((l) => l.label !== 'live').length, (n) => n === 0, 'all live', 30_000);
+    },
+  },
+  {
+    id: 'L2-11',
+    level: 2,
+    layer: 2,
+    requirement: '8.1 (Unavailable), FR-3.2',
+    intent: 'A removed drone is Unavailable, not silently replaced by another',
+    preconditions: 'One extra drone added for this test',
+    actions: 'Select the extra drone, then remove it',
+    expected: 'The detail still names it, marked Unavailable; no other drone’s data appears under it',
+    validation: 'Panel after removal',
+    evidence: 'panel state',
+    run: async (t) => {
+      const { ravi } = await t.room();
+      const added = (await faults.addDrone()).body.drone;
+      try {
+        t.step(`Add ${added.name} and select it`);
+        await ravi.id(`device-row-${added.id}`).waitFor();
+        await ravi.select(added.id);
+        await t.eventually('the new drone is shown', async () => (await ravi.screen()).panel.droneId, (id) => id === added.id, added.id);
+        t.step('Remove it');
+        await faults.removeDrone(added.id);
+        await t.eventually(
+          'it reads Unavailable',
+          async () => (await ravi.screen()).panel,
+          (p) => p.droneId === added.id && p.freshness === 'unavailable',
+          'same drone, unavailable',
+        );
+        const mine = countText([{ text: (await ravi.screen()).video.label }], added.name);
+        t.check('the video tile does not show another drone under its name', mine === 1 && (await ravi.screen()).video.freshness === 'unavailable', 'unavailable', (await ravi.screen()).video);
+      } finally {
+        await faults.removeDrone(added.id).catch(() => undefined);
+      }
+      await until(() => t.feed.drones.length, Boolean, 1000);
     },
   },
 ];

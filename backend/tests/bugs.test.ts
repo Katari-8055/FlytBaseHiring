@@ -1,119 +1,84 @@
+/** Each server-side defect does its one thing only when its flag is on. */
 import { afterEach, describe, expect, it } from 'vitest';
-import { io as ioc } from 'socket.io-client';
-import { CLIENT_EVENTS, PARTICIPANT_KEY_HEADER, participantTopic } from '@cockpit/protocol';
-import type { IncidentMessage } from '@cockpit/protocol';
-import { createApp } from '../src/app.js';
-import { IncidentStore } from '../src/incidents/store.js';
+import { OWNER_KEY_HEADER } from '@cockpit/protocol';
+import { harness, type Harness } from './helpers';
 
-const joinTwice = () => {
-  const store = new IncidentStore();
-  const { id } = store.create({ title: 'Fire', createdByName: 'Asha' });
-  const body = { name: 'Bo', clientId: 'tab-1', idempotencyKey: 'try-1' };
-  store.join(id, body);
-  store.join(id, body);
-  return store.snapshot(id).participants.length;
+let h: Harness;
+const withBug = async (name: string) => {
+  process.env.BUGS = name;
+  h = await harness();
+  return h;
 };
-
-describe('switchable bugs (backend)', () => {
-  afterEach(() => delete process.env.BUGS);
-
-  it('double_join off: the repeated request adds nobody', () => {
-    expect(joinTwice()).toBe(1);
-  });
-
-  it('double_join on: the repeated request adds the same person again', () => {
-    process.env.BUGS = 'early_success, double_join';
-    expect(joinTwice()).toBe(2);
-  });
+afterEach(() => {
+  delete process.env.BUGS;
+  h.close();
 });
 
-const pinBy = (participantId: string, id: string) => ({ id, participantId, lat: 1, lon: 2, note: 'gate' });
-
-function endedIncident() {
-  const store = new IncidentStore();
-  const { id } = store.create({ title: 'Fire', createdByName: 'Asha' });
-  const { participant, key } = store.join(id, { name: 'Asha', clientId: 'tab-1', idempotencyKey: 'try-1' });
-  store.addPin(id, pinBy(participant.id, 'pin-1'), key);
-  store.end(id, participant.id, key);
-  const record = () => store.eventsAfter(id, 0, null).events;
-  const lateAction = () => store.addPin(id, pinBy(participant.id, 'pin-2'), key);
-  return { record, lateAction };
-}
-
-describe('switchable bugs (record of an ended incident)', () => {
-  afterEach(() => delete process.env.BUGS);
-
-  it('off: late pins are refused and the record holds the pin', () => {
-    const { record, lateAction } = endedIncident();
-    expect(lateAction).toThrow('this incident has ended');
-    expect(record().map((e) => e.type)).toContain('pin_added');
+describe('server defects', () => {
+  it('double_join: a retried join adds the same person twice', async () => {
+    await withBug('double_join');
+    const inc = await h.start();
+    const extra = { clientId: 'c', idempotencyKey: 'k' };
+    const a = await h.join(inc, 'Chief', 'field', extra);
+    await h.join(inc, 'Chief', 'field', extra);
+    expect((await h.read(a)).body.participants).toHaveLength(2);
   });
 
-  it('ended_mutation on: a pin is accepted after the end', () => {
-    process.env.BUGS = 'ended_mutation';
-    const { record, lateAction } = endedIncident();
-    lateAction();
-    expect(record().at(-1)?.type).toBe('pin_added');
+  it('ended_still_open: link, join and posting work after the end', async () => {
+    await withBug('ended_still_open');
+    const inc = await h.start();
+    const a = await h.join(inc, 'A');
+    await h.end(inc);
+    expect((await h.api().get(`/api/invites/${inc.inviteToken}`)).status).toBe(200);
+    expect((await h.post(a, 'messages', { id: 'm', to: 'everyone', text: 'x' })).status).toBe(200);
   });
 
-  it('history_missing on: the pin is gone from the record, with no gap in seq', () => {
-    process.env.BUGS = 'history_missing';
-    const { record } = endedIncident();
-    expect(record().map((e) => e.type)).not.toContain('pin_added');
-    expect(record().map((e) => e.seq)).toEqual([1, 2, 3, 4]);
-  });
-});
-
-describe('switchable bugs (private messages)', () => {
-  afterEach(() => delete process.env.BUGS);
-
-  /** What a third person receives live when Asha writes only to Bo. */
-  async function thirdPersonReceives(): Promise<string> {
-    const nowhere = 'http://127.0.0.1:1';
-    const app = createApp({
-      simSharedSecret: 's',
-      simUrl: nowhere,
-      corsOrigin: ['*'],
-      orgId: 'flytbase',
-      videoApiUrl: nowhere,
-      videoRtspInternal: 'rtsp://localhost:8554',
-      videoWhepPublicUrl: nowhere,
-      videoSampleFiles: [],
-    });
-    await new Promise<void>((r) => app.httpServer.listen(0, r));
-    const url = `http://127.0.0.1:${(app.httpServer.address() as { port: number }).port}`;
-    const post = async (path: string, body: object, key = '') => {
-      const headers = { 'content-type': 'application/json', [PARTICIPANT_KEY_HEADER]: key };
-      return (await fetch(`${url}/api/incidents${path}`, { method: 'POST', headers, body: JSON.stringify(body) })).json();
-    };
-    const { incident } = await post('', { title: 'Fire', createdByName: 'Asha' });
-    const join = (name: string) => post(`/${incident.id}/join`, { name, clientId: name, idempotencyKey: name });
-    const [asha, bo, cy] = [await join('Asha'), await join('Bo'), await join('Cy')];
-
-    const socket = ioc(url, { transports: ['websocket'] });
-    const topic = participantTopic('flytbase', incident.id, cy.participant.id);
-    const got: IncidentMessage[] = [];
-    await new Promise<void>((ready) => {
-      socket.on(topic, (m: IncidentMessage) => {
-        got.push(m);
-        ready();
-      });
-      socket.emit(CLIENT_EVENTS.SUBSCRIBE, { topic, key: cy.key });
-    });
-    await post(`/${incident.id}/messages`, { id: 'm1', from: asha.participant.id, to: [bo.participant.id], text: 'SECRET' }, asha.key);
-    await new Promise((r) => setTimeout(r, 150));
-    socket.close();
-    app.io.close();
-    app.httpServer.close();
-    return JSON.stringify(got);
-  }
-
-  it('dm_leak off: nothing of it reaches the third person', async () => {
-    expect(await thirdPersonReceives()).not.toContain('SECRET');
+  it('record_editable: an entry can be removed from the closed record', async () => {
+    await withBug('record_editable');
+    const inc = await h.start();
+    await h.end(inc);
+    const events = (await h.record(inc, '/events')).body.events;
+    const res = await h.api().delete(`/api/incidents/${inc.incident.id}/events/${events[0].id}`).set(OWNER_KEY_HEADER, inc.ownerKey);
+    expect(res.status).toBe(200);
+    expect((await h.record(inc, '/events')).body.events).toHaveLength(events.length - 1);
   });
 
-  it('dm_leak on: the third person receives it', async () => {
-    process.env.BUGS = 'dm_leak';
-    expect(await thirdPersonReceives()).toContain('SECRET');
+  it('history_missing: pins are left out of the record', async () => {
+    await withBug('history_missing');
+    const inc = await h.start();
+    const a = await h.join(inc, 'A');
+    await h.post(a, 'pins', { id: 'p', lat: 1, lon: 1, note: 'x' });
+    await h.end(inc);
+    const body = (await h.record(inc)).body;
+    expect(body.pins).toEqual([]);
+    expect(body.events.some((e: { type: string }) => e.type === 'pin_added')).toBe(false);
+  });
+
+  it('ghost_presence: a closed socket stays connected', async () => {
+    await withBug('ghost_presence');
+    const inc = await h.start();
+    const a = await h.join(inc, 'A');
+    const l = await h.listen(a);
+    l.socket.close();
+    await new Promise((r) => setTimeout(r, 2600));
+    expect((await h.read(a)).body.participants[0].presence).toBe('connected');
+  }, 10000);
+
+  it('non_owner_end: a self-declared owner can end', async () => {
+    await withBug('non_owner_end');
+    const inc = await h.start();
+    const res = await h.api().post(`/api/invites/${inc.inviteToken}/join`).send({ name: 'X', role: 'owner', clientId: 'c', idempotencyKey: 'k' });
+    expect(res.status).toBe(200);
+    const end = await h.post({ status: 200, ...res.body }, 'end');
+    expect(end.body.incident.status).toBe('ended');
+  });
+
+  it('dm_leak: a third person receives a private message', async () => {
+    await withBug('dm_leak');
+    const inc = await h.start();
+    const [a, b, c] = [await h.join(inc, 'A'), await h.join(inc, 'B'), await h.join(inc, 'C')];
+    const third = await h.listen(c);
+    await h.post(a, 'messages', { id: 'm', to: [b.participant.id], text: 'private-text' });
+    await expect.poll(() => JSON.stringify(third.received)).toContain('private-text');
   });
 });

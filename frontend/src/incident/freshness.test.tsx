@@ -6,7 +6,8 @@ import { TelemetryPanel } from '../components/TelemetryPanel';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { clockOffset, useClock } from './clock';
 import { buildDroneView, droneForClick, readPosition, telemetryAge } from './droneView';
-import { freshnessOf, videoFreshness, videoStatus } from './freshness';
+import { liveness, participantFreshness, videoFreshness } from './freshness';
+import { freshnessConfig } from './freshness.config';
 
 const T = 1_800_000_000_000;
 
@@ -37,29 +38,53 @@ describe('freshness boundaries', () => {
   it.each([
     [0, 'live'],
     [3000, 'live'],
-    [3001, 'stale'],
-    [10000, 'stale'],
-    [10001, 'lost'],
-    [null, 'lost'],
-  ] as const)('age %s is %s', (age, expected) => {
-    expect(freshnessOf(age, true)).toBe(expected);
+    [3001, 'delayed'],
+    [6000, 'delayed'],
+    [6001, 'stale'],
+    [15000, 'stale'],
+    [15001, 'disconnected'],
+    [null, 'unavailable'],
+  ] as const)('drone data of age %s is %s', (age, expected) => {
+    expect(liveness(age, freshnessConfig.drone, true)).toBe(expected);
   });
 
   it('shows nothing as live without a server connection', () => {
-    expect(freshnessOf(0, false)).toBe('stale');
-    expect(freshnessOf(20000, false)).toBe('lost');
-    expect(videoStatus({ enabled: true, reconnecting: false, frameAgeMs: 0, connected: false })).toBe('reconnecting');
+    expect(liveness(0, freshnessConfig.drone, false)).toBe('disconnected');
+    expect(videoFreshness({ enabled: true, reconnecting: false, frameAgeMs: 0, openForMs: 9000, connected: false })).toBe(
+      'disconnected',
+    );
   });
 
   it('names the video states', () => {
-    const base = { enabled: true, reconnecting: false, connected: true };
-    expect(videoStatus({ ...base, enabled: false, frameAgeMs: null })).toBe('off');
-    expect(videoStatus({ ...base, frameAgeMs: null })).toBe('loading');
-    expect(videoStatus({ ...base, frameAgeMs: 2000 })).toBe('live');
-    expect(videoStatus({ ...base, frameAgeMs: 2001 })).toBe('frozen');
-    expect(videoStatus({ ...base, reconnecting: true, frameAgeMs: 0 })).toBe('reconnecting');
-    expect(videoFreshness('frozen', 3000)).toBe('stale');
-    expect(videoFreshness('frozen', 10001)).toBe('lost');
+    const base = { enabled: true, reconnecting: false, openForMs: 1000, connected: true };
+    const at = (frameAgeMs: number | null) => videoFreshness({ ...base, frameAgeMs });
+    expect(videoFreshness({ ...base, enabled: false, frameAgeMs: 0 })).toBe('unavailable');
+    expect([at(null), at(2000), at(2001), at(5001), at(15001)]).toEqual([
+      'unavailable',
+      'live',
+      'delayed',
+      'stale',
+      'disconnected',
+    ]);
+    expect(videoFreshness({ ...base, openForMs: 15001, frameAgeMs: null })).toBe('disconnected');
+    expect(videoFreshness({ ...base, reconnecting: true, frameAgeMs: 0 })).toBe('delayed');
+  });
+
+  it('gives a person their own freshness', () => {
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const location = { lat: 1, lon: 2, accuracy: 5, source: 'device' as const, at: iso(T), movedAt: iso(T) };
+    const person = { id: 'p', name: 'Bo', role: 'field' as const, joinedAt: iso(T), leftAt: null, presenceAt: iso(T) };
+    const here = { ...person, presence: 'connected' as const, location };
+    expect([0, 5001, 10001, 20001].map((d) => participantFreshness(here, T + d, true))).toEqual([
+      'live',
+      'delayed',
+      'stale',
+      'disconnected',
+    ]);
+    expect(participantFreshness({ ...here, location: null }, T, true)).toBe('unavailable');
+    expect(participantFreshness({ ...here, presence: 'disconnected' }, T, true)).toBe('disconnected');
+    expect(participantFreshness({ ...here, presence: 'left' }, T, true)).toBe('unavailable');
+    expect(participantFreshness(here, T, false)).toBe('disconnected');
   });
 
   it('uses the time inside the data, so a replayed old value is not live', () => {
@@ -120,8 +145,9 @@ describe('one drone never changes another', () => {
     // drone-2 keeps reporting, drone-1 goes silent.
     for (const [at, expected] of [
       [T + 3000, 'live'],
-      [T + 3001, 'stale'],
-      [T + 10001, 'lost'],
+      [T + 3001, 'delayed'],
+      [T + 6001, 'stale'],
+      [T + 15001, 'disconnected'],
     ] as const) {
       act(() => apply('drone-2', 'global_position', position(at)));
       tick(at);
@@ -129,8 +155,8 @@ describe('one drone never changes another', () => {
       expect(row('drone-2')).toHaveAttribute('data-freshness', 'live');
     }
 
-    tick(T + 10001, 'reconnecting');
-    expect(row('drone-2')).toHaveAttribute('data-freshness', 'stale');
+    tick(T + 15001, 'reconnecting');
+    expect(row('drone-2')).toHaveAttribute('data-freshness', 'disconnected');
   });
 
   it('builds a view from the chosen drone only', () => {
@@ -160,10 +186,28 @@ describe('map clicks and server clock', () => {
   });
 });
 
+describe('a removed drone', () => {
+  it('stays on screen as Unavailable when it was the selected one', () => {
+    useTelemetryStore.getState().select('drone-2');
+    render(<TelemetryPanel />);
+    act(() => useTelemetryStore.getState().setDevices(devices.filter((d) => d.id !== 'drone-2')));
+    const panel = screen.getByTestId('drone-panel');
+    expect(panel).toHaveAttribute('data-drone-id', 'drone-2');
+    expect(panel).toHaveAttribute('data-freshness', 'unavailable');
+  });
+
+  it('is Unavailable, not merely old', () => {
+    apply('drone-1', 'global_position', position(T));
+    const { data, arrivedAt } = useTelemetryStore.getState();
+    const view = buildDroneView({ droneId: 'drone-1', devices, data, arrivedAt, now: T, connected: true, removed: true });
+    expect([view?.freshness, view?.positionFreshness]).toEqual(['unavailable', 'unavailable']);
+  });
+});
+
 describe('map mirror', () => {
   it('keeps one row per marker and removes vanished ones', () => {
     const list = document.createElement('ul');
-    const item = { kind: 'drone' as const, lat: 1, lon: 2, freshness: 'live', selected: false, label: 'a', screen: null };
+    const item = { kind: 'drone' as const, lat: 1, lon: 2, freshness: 'live', selected: false, status: null, label: 'a', screen: null };
     writeMirror(list, [{ ...item, id: 'drone-1' }, { ...item, id: 'drone-2' }]);
     const first = list.children[0];
     writeMirror(list, [{ ...item, id: 'drone-1', freshness: 'stale' }]);

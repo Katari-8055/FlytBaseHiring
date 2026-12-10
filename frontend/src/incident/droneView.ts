@@ -4,7 +4,8 @@
  */
 import type { DeviceInfo } from '@cockpit/protocol';
 import type { DeviceData } from '../store/telemetry.store';
-import { freshnessOf, type Freshness } from './freshness';
+import { liveness, type Freshness } from './freshness';
+import { freshnessConfig } from './freshness.config';
 
 export interface Position {
   latitude: number;
@@ -29,7 +30,13 @@ export interface DroneView {
   /** Epoch ms of the last position update. */
   positionAt: number | null;
   ageMs: number | null;
+  /** Freshness of the telemetry as a whole. */
   freshness: Freshness;
+  positionAgeMs: number | null;
+  /** Freshness of the position alone: other data may still arrive when position stops. */
+  positionFreshness: Freshness;
+  /** The drone was taken out of the simulation. */
+  removed: boolean;
   /** Every telemetry value we hold for this drone and its dock. */
   fields: Field[];
 }
@@ -97,15 +104,23 @@ export interface DroneViewInput {
   arrivedAt: Record<string, Arrivals>;
   now: number;
   connected: boolean;
+  removed?: boolean;
 }
 
-export function buildDroneView({ droneId, devices, data, arrivedAt, now, connected }: DroneViewInput): DroneView | null {
+export function buildDroneView(input: DroneViewInput): DroneView | null {
+  const { droneId, devices, data, arrivedAt, now, connected, removed = false } = input;
   const drone = devices.find((d) => d.id === droneId && d.type === 'drone');
   if (!drone) return null;
   const dock = devices.find((d) => d.id === drone.dockId);
   const own = data[drone.id];
   const ageMs = telemetryAge(own, arrivedAt[drone.id], now);
   const status = pick(own?.flight_status, 'flight_status');
+  const position = readPosition(own?.global_position);
+  const positionAt = position
+    ? (sourceTime('global_position', own?.global_position) ?? arrivedAt[drone.id]?.global_position ?? null)
+    : null;
+  const positionAgeMs = positionAt === null ? null : Math.max(0, now - positionAt);
+  const state = (age: number | null): Freshness => (removed ? 'unavailable' : liveness(age, freshnessConfig.drone, connected));
   const all = (d: DeviceData | undefined, prefix: string) =>
     Object.entries(d ?? {}).flatMap(([attribute, payload]) => flatten(`${prefix}${attribute}`, payload));
 
@@ -114,10 +129,13 @@ export function buildDroneView({ droneId, devices, data, arrivedAt, now, connect
     name: drone.name,
     dockName: dock?.name ?? null,
     flightStatus: typeof status === 'string' ? status : null,
-    position: readPosition(own?.global_position),
-    positionAt: sourceTime('global_position', own?.global_position) ?? arrivedAt[drone.id]?.global_position ?? null,
+    position,
+    positionAt,
     ageMs,
-    freshness: freshnessOf(ageMs, connected),
+    freshness: state(ageMs),
+    positionAgeMs,
+    positionFreshness: position ? state(positionAgeMs) : 'unavailable',
+    removed,
     fields: [...all(own, ''), ...(dock ? all(data[dock.id], 'dock/') : [])],
   };
 }

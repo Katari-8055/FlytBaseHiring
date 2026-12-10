@@ -7,15 +7,17 @@ import { TelemetryPanel } from '../components/TelemetryPanel';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { useIncidentStore } from './incident.store';
 
+const ctx = { incidentLocation: null, authorLocation: null, dronePosition: null };
 const at = '2026-12-10T10:00:00.000Z';
-const me: Participant = { id: 'p1', name: 'Asha', joinedAt: at, leftAt: null };
-const bo: Participant = { id: 'p2', name: 'Bo', joinedAt: at, leftAt: null };
+const me: Participant = { id: 'p1', name: 'Asha', joinedAt: at, leftAt: null, role: 'field' as const, presence: 'connected' as const, presenceAt: '2026-12-10T10:00:00.000Z', location: null };
+const bo: Participant = { id: 'p2', name: 'Bo', joinedAt: at, leftAt: null, role: 'field' as const, presence: 'connected' as const, presenceAt: '2026-12-10T10:00:00.000Z', location: null };
 
 const snapshot: IncidentSnapshot = {
-  incident: { id: 'i1', title: 'Fire', status: 'active', createdAt: at, endedAt: null, createdByName: 'Asha' },
+  incident: { id: 'i1', title: 'Fire', status: 'active', createdAt: at, endedAt: null, createdByName: 'Asha', location: null },
   participants: [me, bo],
   events: [],
   pins: [],
+  areas: [],
   messages: [],
   lastSeq: 3,
 };
@@ -28,6 +30,7 @@ const message = (id: string, droneId: string | null, text: string): ChatMessage 
   text,
   droneId,
   at,
+  context: ctx,
 });
 
 const event = (seq: number, body: Pick<IncidentEvent, 'type' | 'payload'>) =>
@@ -59,7 +62,7 @@ beforeEach(() => {
     { id: 'drone-2', type: 'drone', name: 'Drone 2' },
   ]);
   useIncidentStore.getState().close();
-  useIncidentStore.setState({ session: { incidentId: 'i1', participantId: 'p1', key: 'k' } });
+  useIncidentStore.setState({ session: { incidentId: 'i1', participantId: 'p1', key: 'k', inviteToken: 't' } });
   useIncidentStore.getState().receive({ kind: 'snapshot', snapshot });
 });
 
@@ -148,12 +151,13 @@ describe('pins', () => {
     createdBy: 'p1',
     createdByName: 'Asha',
     createdAt: at,
+    context: { incidentLocation: null, authorLocation: null, dronePosition: null },
   });
 
   it('shows a pin only after the server has it, and saves once for a double-click', async () => {
     view();
     fireEvent.click(screen.getByTestId('pin-add'));
-    act(() => useIncidentStore.getState().placePin(18.5, 73.7));
+    act(() => (useIncidentStore.getState().setMode({ kind: 'pin' }), useIncidentStore.getState().mapClick(18.5, 73.7)));
     type('pin-note', 'gas');
     fireEvent.click(screen.getByTestId('pin-save'));
     fireEvent.click(screen.getByTestId('pin-save'));
@@ -168,7 +172,7 @@ describe('pins', () => {
 
   it('retries a failed pin with the same id and content, and closes the form if it had arrived after all', async () => {
     view();
-    act(() => useIncidentStore.getState().placePin(18.5, 73.7));
+    act(() => (useIncidentStore.getState().setMode({ kind: 'pin' }), useIncidentStore.getState().mapClick(18.5, 73.7)));
     type('pin-note', 'gas');
     fireEvent.click(screen.getByTestId('pin-save'));
     await act(async () => sent[0].reject(new TypeError('offline')));

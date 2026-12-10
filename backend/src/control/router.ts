@@ -5,7 +5,13 @@ import type { FaultController } from './faults.js';
 import type { SimClient } from './sim-client.js';
 import type { VideoController } from './video.js';
 
-export function controlRouter(sim: SimClient, video: VideoController, faults: FaultController): Router {
+export function controlRouter(
+  sim: SimClient,
+  video: VideoController,
+  faults: FaultController,
+  /** Told about every change made to the simulation, for the incident record. */
+  note: (what: string, droneId?: string | null) => void = () => undefined,
+): Router {
   const r = Router();
 
   const proxy = async (res: import('express').Response, fn: () => Promise<unknown>) => {
@@ -23,7 +29,11 @@ export function controlRouter(sim: SimClient, video: VideoController, faults: Fa
     if (!['start', 'stop', 'reset'].includes(body?.action)) {
       return res.status(400).json({ error: 'action must be start, stop or reset' });
     }
-    return proxy(res, () => sim.control(body));
+    return proxy(res, async () => {
+      const state = await sim.control(body);
+      note(`simulation ${body.action}`);
+      return state;
+    });
   });
 
   r.post('/command', (req, res) => {
@@ -31,18 +41,28 @@ export function controlRouter(sim: SimClient, video: VideoController, faults: Fa
     if (typeof body?.deviceId !== 'string' || !['takeoff', 'land'].includes(body?.type)) {
       return res.status(400).json({ error: 'deviceId and type (takeoff|land) are required' });
     }
-    return proxy(res, () => sim.command(body));
+    return proxy(res, async () => {
+      const ack = await sim.command(body);
+      if (ack.ok) note(`command ${body.type}`, body.deviceId);
+      return ack;
+    });
   });
 
   r.post('/drones', (req, res) => {
     const body = (req.body ?? {}) as AddDroneRequest;
-    return proxy(res, () => sim.addDrone(body));
+    return proxy(res, async () => {
+      const added = await sim.addDrone(body);
+      note('drone added', added.drone.id);
+      return added;
+    });
   });
 
   r.delete('/drones/:id', (req, res) =>
     proxy(res, async () => {
       await video.stop(req.params.id).catch(() => undefined);
-      return sim.removeDrone(req.params.id);
+      const removed = await sim.removeDrone(req.params.id);
+      note('drone removed', req.params.id);
+      return removed;
     })
   );
 
@@ -60,6 +80,7 @@ export function controlRouter(sim: SimClient, video: VideoController, faults: Fa
       for (const d of targets) {
         if (body.action === 'start') await video.start(d.id);
         else await video.stop(d.id);
+        note(`video ${body.action}`, d.id);
       }
       res.json({ ok: true, devices: targets.map((d) => ({ id: d.id, enabled: video.isEnabled(d.id) })) });
     } catch (e) {
@@ -75,17 +96,25 @@ export function controlRouter(sim: SimClient, video: VideoController, faults: Fa
       return res.status(400).json({ error: `kind must be one of ${FAULT_KINDS.join(', ')}` });
     }
     try {
-      res.json({ faults: await faults.apply(body) });
+      const active = await faults.apply(body);
+      note(`fault ${body.kind} injected`, body.deviceId);
+      res.json({ faults: active });
     } catch (e) {
       res.status(502).json({ error: (e as Error).message });
     }
   });
 
-  r.delete('/fault', async (_req, res) => res.json({ faults: await faults.clear() }));
+  r.delete('/fault', async (_req, res) => {
+    if (faults.list().length) note('all faults cleared');
+    res.json({ faults: await faults.clear() });
+  });
   r.delete('/fault/:kind', async (req, res) => {
     const kind = req.params.kind as FaultKind;
     if (!FAULT_KINDS.includes(kind)) return res.status(400).json({ error: 'unknown fault kind' });
-    res.json({ faults: await faults.clear(kind, typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined) });
+    const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
+    const active = await faults.clear(kind, deviceId);
+    note(`fault ${kind} cleared`, deviceId);
+    res.json({ faults: active });
   });
 
   return r;

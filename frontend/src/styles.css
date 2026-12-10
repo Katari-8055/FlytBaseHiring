@@ -162,10 +162,12 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .incident-error { margin: 0; font-size: 12px; color: var(--error-50); }
 .field[aria-invalid='true'] { border-color: var(--error-30); }
 
-/* Freshness */
+/* Freshness: five states */
 .fresh-live { background: var(--success-container); color: var(--success-50); }
-.fresh-stale { background: var(--caution-container); color: var(--caution-30); }
-.fresh-lost { background: var(--error-container); color: var(--error-50); }
+.fresh-delayed { background: var(--caution-container); color: var(--caution-30); }
+.fresh-stale { background: var(--warning-container); color: var(--warning-30); }
+.fresh-disconnected { background: var(--error-container); color: var(--error-50); }
+.fresh-unavailable { background: var(--surface-default); color: var(--text-2); border: 1px dashed var(--outline-secondary); }
 .device-name, .device-sub { white-space: nowrap; }
 .device-main { min-width: max-content; }
 
@@ -216,12 +218,6 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 .video-state-frozen, .video-state-loading { color: var(--caution-30); }
 .connection-banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; padding: 8px 14px; border-radius: 8px; background: var(--error-30); color: #fff; font-weight: 600; font-size: 13px; text-align: center; }
 
-@media (max-width: 800px) {
-  .cockpit { grid-template-columns: 1fr; grid-template-rows: 48px 220px 1fr; grid-template-areas: 'top' 'left' 'map'; }
-  .cockpit-left { border-right: none; border-bottom: 1px solid var(--outline-primary); }
-  .video-tile { width: 200px; }
-  .chat-panel { width: min(320px, calc(100% - 24px)); max-height: 55%; }
-}
 /* Narrow map: the view buttons move out of the way, and the video sits above the folded chat. */
 @media (max-width: 1100px) {
   .map-view-toggle { left: auto; right: 12px; top: 12px; bottom: auto; transform: none; }
@@ -231,3 +227,63 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 }
 .video-state-reconnecting { color: var(--caution-30); }
 .video-state-live { color: var(--success-50); }
+.video-state-delayed, .video-state-stale { color: var(--caution-30); }
+.video-state-disconnected { color: var(--error-50); }
+.video-state-off { color: var(--text-2); }
+
+/* Incident picture */
+.group-incident, .group-drones { display: flex; flex-direction: column; gap: 10px; }
+.participant-panel { flex-shrink: 0; }
+.person-row { padding: 4px 0; border-bottom: 1px solid var(--outline-primary); font-size: 12px; }
+.presence-connected { background: var(--success-container); color: var(--success-50); }
+.presence-disconnected { background: var(--error-container); color: var(--error-50); }
+.area-current-pill { background: var(--error-container); color: var(--error-50); }
+.area-replaced { opacity: 0.55; }
+.area-replaced .area-label { text-decoration: line-through; }
+.drone-freshness { flex-wrap: wrap; }
+.drone-warnings { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12px; }
+.warning-warning { color: var(--caution-30); }
+.warning-error { color: var(--error-50); font-weight: 600; }
+.pin-tools { display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 120px); align-items: center; }
+.draw-hint { background: var(--bg-level-1); border: 1px solid var(--outline-secondary); border-radius: 6px; padding: 4px 10px; font-size: 12px; }
+
+/* Invite and record pages */
+.join-page, .review-page { min-height: 100%; display: grid; place-items: start center; padding: 16px; overflow: auto; }
+.join-card { width: min(420px, 100%); }
+.join-form { display: flex; flex-direction: column; gap: 8px; }
+.join-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.join-title { font-size: 18px; font-weight: 600; margin: 0; }
+.join-page .field { font-size: 16px; padding: 10px; }
+.join-page .btn { padding: 12px; }
+.review-page { place-items: stretch; height: 100%; }
+.review-page .review-panel { position: static; width: min(900px, 100%); margin: 0 auto; min-height: 0; }
+.review-panel { overflow: auto; }
+.review-people { list-style: none; margin: 0; padding: 0; }
+
+.tabbar { display: none; }
+
+/* Phone: one thing at a time, with large targets. */
+@media (max-width: 700px) {
+  .cockpit { grid-template-columns: 100%; grid-template-rows: 48px minmax(0, 1fr) 56px; grid-template-areas: 'top' 'map' 'tabs'; }
+  .cockpit-left { grid-area: map; border-right: none; display: none; min-height: 0; }
+  .cockpit-map { grid-area: map; }
+  .cockpit[data-tab='incident'] .cockpit-left, .cockpit[data-tab='drones'] .cockpit-left { display: flex; }
+  .cockpit[data-tab='incident'] .cockpit-map, .cockpit[data-tab='drones'] .cockpit-map { visibility: hidden; }
+  .cockpit[data-tab='incident'] .group-drones, .cockpit[data-tab='drones'] .group-incident { display: none; }
+  .cockpit[data-tab='map'] .chat-panel { display: none; }
+  .cockpit[data-tab='chat'] .chat-panel { inset: 0; width: auto; max-height: none; border-radius: 0; }
+  .cockpit[data-tab='chat'] .video-tile, .cockpit[data-tab='chat'] .pin-tools, .cockpit[data-tab='chat'] .map-view-toggle { display: none; }
+  .tabbar { grid-area: tabs; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg-level-1); border-top: 1px solid var(--outline-primary); }
+  .tabbar button { background: transparent; border: none; color: var(--text-2); font-weight: 600; }
+  .tabbar button[aria-pressed='true'] { color: var(--text-1); background: var(--surface-selected); }
+  .video-tile { width: 180px; left: 8px; bottom: 8px; }
+  .pin-tools { top: 56px; left: 8px; max-width: calc(100% - 16px); }
+  .map-view-toggle { top: 8px; right: 8px; }
+  .btn-small { padding: 8px 12px; }
+  .field { font-size: 16px; }
+  .toasts { left: 8px; right: 8px; }
+  .toast { min-width: 0; }
+  .connection-banner { width: calc(100% - 16px); }
+}
+
+.timeline-live { max-height: 240px; overflow: auto; margin-top: 8px; }

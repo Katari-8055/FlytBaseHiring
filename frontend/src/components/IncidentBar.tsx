@@ -1,51 +1,21 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { IncidentSummary } from '@cockpit/protocol';
-import { apiFetch } from '../api/client';
-import { incidentUiConfig } from '../incident/config';
-import { useIncidentStore } from '../incident/incident.store';
+import { useState, type FormEvent } from 'react';
+import { INCIDENT_LIMITS, ROLE_LABELS } from '@cockpit/protocol';
+import { useClock } from '../incident/clock';
+import { durationText } from '../incident/freshness';
+import { ENDED_NOTICE, useIncidentStore } from '../incident/incident.store';
 import { openReview } from '../incident/review';
+import { inviteLink, ownedIncidents } from '../incident/session';
 import { useIncidentSubscription } from '../incident/useIncidentSubscription';
+import { useShareLocation } from '../incident/useShareLocation';
 import { TESTIDS } from '../testids';
 import { ConnectionState } from './ConnectionState';
 
-function useIncidentList(enabled: boolean): IncidentSummary[] {
-  const [list, setList] = useState<IncidentSummary[]>([]);
-  useEffect(() => {
-    if (!enabled) return;
-    let stopped = false;
-    const load = () =>
-      apiFetch<{ incidents: IncidentSummary[] }>('/api/incidents')
-        .then((res) => {
-          if (!stopped) setList(res.incidents);
-        })
-        .catch(() => undefined);
-    void load();
-    const timer = setInterval(load, incidentUiConfig.listPollMs);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [enabled]);
-  return list;
-}
-
+/** The operator's start screen. Invited people never see this. */
 function Lobby() {
   const { pending, start, join } = useIncidentStore();
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
-  const all = useIncidentList(true);
-  const incidents = all.filter((i) => i.status === 'active');
-  const past = all.filter((i) => i.status === 'ended').reverse();
-  const busy = pending !== null;
-  const nameInput = useRef<HTMLInputElement>(null);
-  const [nameMissing, setNameMissing] = useState(false);
-
-  /** Join stays clickable, so an empty name is explained instead of looking broken. */
-  const onJoin = (incidentId: string) => {
-    if (name.trim()) return void join(incidentId, name.trim());
-    setNameMissing(true);
-    nameInput.current?.focus();
-  };
+  const owned = ownedIncidents().reverse();
 
   const onStart = (e: FormEvent) => {
     e.preventDefault();
@@ -54,71 +24,48 @@ function Lobby() {
 
   return (
     <>
-      <input
-        ref={nameInput}
-        className="field"
-        aria-invalid={nameMissing && !name.trim()}
-        data-testid={TESTIDS.incidentName}
-        aria-label="Your name"
-        placeholder="Your name"
-        maxLength={40}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
-      {nameMissing && !name.trim() && (
-        <p className="incident-error" role="alert" data-testid={TESTIDS.incidentNameHint}>
-          Type your name first, then press Join.
-        </p>
-      )}
-      <form className="incident-row" onSubmit={onStart}>
+      <form className="join-form" onSubmit={onStart}>
+        <input
+          className="field"
+          data-testid={TESTIDS.incidentName}
+          aria-label="Your name"
+          placeholder="Your name"
+          maxLength={INCIDENT_LIMITS.name}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
         <input
           className="field"
           data-testid={TESTIDS.incidentTitle}
           aria-label="New incident title"
-          placeholder="New incident title"
-          maxLength={80}
+          placeholder="What is happening?"
+          maxLength={INCIDENT_LIMITS.title}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <button
-          type="submit"
-          className="btn btn-small btn-primary"
-          data-testid={TESTIDS.incidentStart}
-          disabled={busy || !name.trim() || !title.trim()}
-        >
-          {pending === 'start' ? 'Starting…' : 'Start'}
+        <button type="submit" className="btn btn-small btn-primary" data-testid={TESTIDS.incidentStart} disabled={pending !== null || !name.trim() || !title.trim()}>
+          {pending === 'start' ? 'Starting…' : 'Start incident'}
         </button>
       </form>
-      <ul className="incident-list" data-testid={TESTIDS.incidentList}>
-        {incidents.map((i) => (
-          <li key={i.id} className="incident-row" data-testid={TESTIDS.incidentItem} data-incident-id={i.id}>
-            <span className="incident-name">
-              {i.title} <span className="muted">· {i.participantCount} inside</span>
-            </span>
-            <button
-              type="button"
-              className="btn btn-small"
-              data-testid={TESTIDS.incidentJoin}
-              disabled={busy}
-              onClick={() => onJoin(i.id)}
-            >
-              {pending === 'join' ? 'Joining…' : 'Join'}
-            </button>
-          </li>
-        ))}
-        {incidents.length === 0 && <li className="muted">No active incidents</li>}
-      </ul>
-      {past.length > 0 && (
+      {owned.length > 0 && (
         <details>
-          <summary data-testid={TESTIDS.pastIncidents}>Past incidents ({past.length})</summary>
+          <summary data-testid={TESTIDS.pastIncidents}>Incidents you started ({owned.length})</summary>
           <ul className="incident-list past-list">
-            {past.map((i) => (
-              <li key={i.id} className="incident-row" data-testid={TESTIDS.pastIncident} data-incident-id={i.id}>
-                <span className="incident-name">
-                  {i.title} <span className="muted">· {new Date(i.createdAt).toLocaleTimeString()}</span>
-                </span>
-                <button type="button" className="btn btn-small" data-testid={TESTIDS.reviewOpen} onClick={() => openReview(i.id)}>
-                  Review
+            {owned.map((i) => (
+              <li key={i.incidentId} className="incident-row" data-testid={TESTIDS.pastIncident} data-incident-id={i.incidentId}>
+                <span className="incident-name">{i.title}</span>
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  data-testid={TESTIDS.incidentRejoin}
+                  disabled={pending !== null || !name.trim()}
+                  title="Type your name above first"
+                  onClick={() => void join(i.inviteToken, name.trim(), 'owner')}
+                >
+                  Rejoin
+                </button>
+                <button type="button" className="btn btn-small" data-testid={TESTIDS.reviewOpen} onClick={() => openReview({ incidentId: i.incidentId, ownerKey: i.ownerKey })}>
+                  Record
                 </button>
               </li>
             ))}
@@ -129,10 +76,34 @@ function Lobby() {
   );
 }
 
+function InviteLink({ token }: { token: string }) {
+  const [copied, setCopied] = useState(false);
+  const link = inviteLink(token);
+  const copy = () =>
+    navigator.clipboard
+      ?.writeText(link)
+      .then(() => setCopied(true))
+      .catch(() => setCopied(false));
+
+  return (
+    <div className="incident-row">
+      <input className="field" readOnly aria-label="Invite link" data-testid={TESTIDS.inviteLink} value={link} onFocus={(e) => e.target.select()} />
+      <button type="button" className="btn btn-small" data-testid={TESTIDS.inviteCopy} onClick={() => void copy()}>
+        {copied ? 'Copied' : 'Copy invite'}
+      </button>
+    </div>
+  );
+}
+
 function Inside() {
-  const { incident, pending, leave, end, close } = useIncidentStore();
-  if (!incident) return <p className="muted">Entering the incident…</p>;
+  const { incident, session, participants, pending, leave, end, close } = useIncidentStore();
+  const now = useClock((s) => s.now);
+  const [confirming, setConfirming] = useState(false);
+  if (!incident || !session) return <p className="muted">Entering the incident…</p>;
   const ended = incident.status === 'ended';
+  const me = participants.find((p) => p.id === session.participantId);
+  const isOwner = me?.role === 'owner';
+  const ranUntil = incident.endedAt ? Date.parse(incident.endedAt) : now;
 
   return (
     <>
@@ -140,50 +111,63 @@ function Inside() {
         <strong className="incident-name" data-testid={TESTIDS.incidentCurrentTitle}>
           {incident.title}
         </strong>
+        <span className="muted" data-testid={TESTIDS.incidentElapsed}>
+          {durationText(ranUntil - Date.parse(incident.createdAt))}
+        </span>
         <span className={`pill ${ended ? '' : 'pill-open'}`} data-testid={TESTIDS.incidentStatus}>
           {incident.status}
         </span>
       </div>
-      <ConnectionState />
-      <div className="incident-row">
-        {ended ? (
-          <>
+      {ended ? (
+        <>
+          <p role="status" data-testid={TESTIDS.incidentEndedNotice}>
+            {ENDED_NOTICE}
+          </p>
+          <div className="incident-row">
             <button type="button" className="btn btn-small" data-testid={TESTIDS.incidentClose} onClick={() => close()}>
               Close
             </button>
-            <button type="button" className="btn btn-small" data-testid={TESTIDS.reviewOpen} onClick={() => openReview(incident.id)}>
-              Review
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="btn btn-small"
-              data-testid={TESTIDS.incidentLeave}
-              disabled={pending !== null}
-              onClick={() => void leave()}
-            >
+            {session.ownerKey && (
+              <button type="button" className="btn btn-small btn-primary" data-testid={TESTIDS.reviewOpen} onClick={() => openReview({ incidentId: incident.id, ownerKey: session.ownerKey! })}>
+                Open the record
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <ConnectionState />
+          {me && <span className="muted">You are {me.name} · {ROLE_LABELS[me.role]}</span>}
+          {session.ownerKey && <InviteLink token={session.inviteToken} />}
+          <div className="incident-row">
+            <button type="button" className="btn btn-small" data-testid={TESTIDS.incidentLeave} disabled={pending !== null} onClick={() => void leave()}>
               {pending === 'leave' ? 'Leaving…' : 'Leave'}
             </button>
-            <button
-              type="button"
-              className="btn btn-small btn-danger"
-              data-testid={TESTIDS.incidentEnd}
-              disabled={pending !== null}
-              onClick={() => void end()}
-            >
-              {pending === 'end' ? 'Ending…' : 'End incident'}
-            </button>
-          </>
-        )}
-      </div>
+            {isOwner &&
+              (confirming ? (
+                <>
+                  <button type="button" className="btn btn-small" onClick={() => setConfirming(false)}>
+                    Keep going
+                  </button>
+                  <button type="button" className="btn btn-small btn-danger" data-testid={TESTIDS.incidentEndConfirm} disabled={pending !== null} onClick={() => void end()}>
+                    {pending === 'end' ? 'Ending…' : 'End for everyone'}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn btn-small btn-danger" data-testid={TESTIDS.incidentEnd} onClick={() => setConfirming(true)}>
+                  End incident
+                </button>
+              ))}
+          </div>
+        </>
+      )}
     </>
   );
 }
 
 export function IncidentBar() {
   useIncidentSubscription();
+  useShareLocation();
   const { session, sync, incident, lastSeq, error } = useIncidentStore();
 
   return (

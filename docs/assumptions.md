@@ -1,62 +1,65 @@
 # Assumptions
 
-The real requirements are in `docs/requirements.md` and win over everything here. These are our own choices for details they leave open. Choices that conflict with them are listed under "Overruled" until the fix step named there is done.
+The requirements in `docs/requirements.md` win over everything here. These are our own choices for details they leave open.
+
+## Access and roles
+
+- Assumption: only the "incident owner" role needs proof (the owner key); the other roles are self-declared, because there are no accounts, change it in `join()` in `backend/src/incidents/store.ts`.
+- Assumption: the person who starts an incident joins it as owner, and can come back as owner from the same tab, because that tab holds the owner key, change it in `start` in `frontend/src/incident/incident.store.ts`.
+- Assumption: there is no list of incidents; you get in only by invite link (or as the starter), because a list would let outsiders see incidents, change it in `backend/src/incidents/router.ts`.
+- Assumption: an invited person sees only the incident view; the control panel link is hidden and `/` sends them back, because the link is for this incident only, change it in `frontend/src/App.tsx`. The starter kit has no login, so drone telemetry, video and the control panel are still open to anyone who can reach the server.
+- Assumption: when the incident ends, every invite link and participant key stops working. The record can be read only with the owner key or a review token the owner creates, because live access must end but the owner needs the record (6.8), change it in `viewer()` and `review()` in `backend/src/incidents/store.ts`.
+- Assumption: private messages are part of the closed record, and the chat says so while you type one, because the record must be complete (FR-5.2), change it in `backend/src/incidents/visibility.ts`.
+- Assumption: a "reviewer" in a live incident has the same rights as other participants, because the requirements do not limit them, change it in `backend/src/incidents/store.ts`.
+- Assumption: a wrong invite token and a wrong key get the same plain "not found", because the answer must reveal nothing, change it in `backend/src/incidents/router.ts`.
 
 ## Incidents and people
 
-- Assumption: joining needs only a name, and duplicate names are allowed, because the PDF permits name-only join and ids tell people apart, change it in `backend/src/incidents/store.ts`.
-- Assumption: the Start button also joins the starter, because they are responding to it, change it in `start` in `frontend/src/incident/incident.store.ts`.
-- Assumption: the `incident_started` event has `actorId: null` and the creator's name, because the creator is not a participant yet, change it in `create()` in `backend/src/incidents/store.ts`.
+- Assumption: joining needs only a name and a role, and duplicate names are allowed, because ids tell people apart, change it in `join()` in `backend/src/incidents/store.ts`.
 - Assumption: several incidents can be active at once, because it is simple and keeps test runs separate, change it in `create()` in `backend/src/incidents/store.ts`.
-- Assumption: titles are limited to 80 characters and names to 40, because the panel is narrow, change it in `backend/src/incidents/config.ts`.
+- Assumption: titles are limited to 80 characters, names to 40, pin notes to 80 and messages to 500, because the panel is narrow and the record should stay small, change it in `INCIDENT_LIMITS` in `protocol/src/index.ts`.
 - Assumption: every incident shows all simulator drones, because the kit has no way to assign drones, change it in `frontend/src/pages/CockpitPage.tsx`.
-- Assumption: an ended incident rejects every action, including leave, and the screen offers Close instead, because the record must not change, change it in `activeRecord()` in `backend/src/incidents/store.ts`.
-- Assumption: leaving ends your key; joining again from the same tab with the same name gives you your old identity and a new key, otherwise you are a new participant, because private messages must still be yours when you return, change it in `join()` in `backend/src/incidents/store.ts`.
-- Assumption: the list of incidents refreshes every 2 s and a request fails after 10 s, because that is quick enough without new socket topics, change it in `frontend/src/incident/config.ts`.
-- Assumption: refreshing a tab keeps you in the incident and a newly opened tab is a new person ("Duplicate tab" copies the session and is the same person), because the key lives in `sessionStorage`, change it in `frontend/src/incident/session.ts`.
+- Assumption: leaving ends your key; joining again from the same tab with the same name gives you your old identity and a new key, because private messages must still be yours when you return, change it in `join()` in `backend/src/incidents/store.ts`.
+- Assumption: refreshing a tab keeps you in the incident and a newly opened tab is a new person, because the key lives in `sessionStorage`, change it in `frontend/src/incident/session.ts`.
+- Assumption: "disconnected" means the server has had no live connection from you for 2 s (and a dead phone is noticed within about 12 s), because a page reload should not flash as a loss, change it in `backend/src/incidents/config.ts` and `backend/src/socket/server.ts`.
+- Assumption: any participant can set or move the incident location, because whoever is closest knows best, change it in `setIncidentLocation()` in `backend/src/incidents/store.ts`.
 
-## Drones and freshness
+## Location
 
-- Assumption: position and heartbeat share one "telemetry" freshness, and battery, attitude and flight status follow it, because they carry no time of their own, change it in `telemetryAge()` in `frontend/src/incident/droneView.ts`.
-- Assumption: while disconnected, data shows as STALE or LOST and video as reconnecting, because nothing can be confirmed as current, change it in `frontend/src/incident/freshness.ts`.
-- Assumption: a drone with no usable position is not drawn, because an old marker would look current, change it in `syncEntities()` in `frontend/src/components/CesiumMap.tsx`.
+- Assumption: the browser's geolocation is sent every 2 s; if the browser never gives a position, a simulated walk is used and labelled "(simulated)", because the requirements allow simulated locations, change it in `frontend/src/incident/useShareLocation.ts`.
+- Assumption: if a real position was seen once and then stops, nothing is invented and the location goes Delayed, Stale, Disconnected, because a made-up position would look true, change it in `frontend/src/incident/useShareLocation.ts`.
+- Assumption: a location is written into the record when someone has moved 10 m (at most every 3 s), because every 2 s would drown the record, change it in `backend/src/incidents/config.ts`.
+
+## Freshness
+
+- Assumption: the limits are: drone Live up to 3 s, Delayed to 6 s, Stale to 15 s; video 2 / 5 / 15 s; people 5 / 10 / 20 s; older than "Stale" reads Disconnected, because healthy updates arrive every 0.5 to 2 s, change it in `protocol/src/freshness-config.ts`.
+- Assumption: when your own connection is down, everything reads Disconnected, because nothing can be confirmed as current, change it in `frontend/src/incident/freshness.ts`.
+- Assumption: position and telemetry have their own freshness; battery, attitude and flight status follow telemetry, because they carry no time of their own, change it in `frontend/src/incident/droneView.ts`.
+- Assumption: a removed drone stays selected and reads Unavailable, because jumping to another drone would be misleading, change it in `setDevices()` in `frontend/src/store/telemetry.store.ts`.
+- Assumption: a drone with no usable position is not drawn, because an old marker would look current, change it in `frontend/src/components/CesiumMap.tsx`.
 - Assumption: clicking a dock selects its drone, because a parked drone sits under the dock icon, change it in `droneForClick()` in `frontend/src/incident/droneView.ts`.
 - Assumption: the simulator and backend share one clock, because they run on the same machine, change it in `frontend/src/incident/clock.ts`.
 - Assumption: participants watch drones but do not fly them from the incident view, because the control panel already does that, change it in `frontend/src/pages/CockpitPage.tsx`.
 
-## Pins and chat
+## Pins, areas and chat
 
-- Assumption: a private message is seen only by its sender and recipients, because that is what private means, change it in `backend/src/incidents/visibility.ts`.
-- Assumption: others see only that something happened (a `hidden` event with the same `seq` and time), because a missing number would look like lost data, change it in `eventFor()` in `backend/src/incidents/visibility.ts`.
-- Assumption: message text is limited to 500 characters and pin notes to 80, and empty text is refused, because the record should stay small, change it in `INCIDENT_LIMITS` in `protocol/src/index.ts`.
-- Assumption: pin categories are hazard, casualty, access and info, because a short fixed list is quick to pick in an emergency, change it in `PIN_CATEGORIES` in `protocol/src/index.ts`.
-- Assumption: a message can be sent to someone who has just left, and they read it if they return, because failing the send would lose it, change it in `recipients()` in `backend/src/incidents/store.ts`.
+- Assumption: "sharing and pointing at places" means pins, areas and messages, optionally tied to a drone, because that covers the moments in 6.2, change it in `backend/src/incidents/store.ts`.
+- Assumption: any participant can replace an area; the old one stays, marked "replaced", because the situation changes and anyone may see it first, change it in `addArea()` in `backend/src/incidents/store.ts`.
+- Assumption: pins and messages cannot be edited or deleted, because the record should stay honest, change it in `backend/src/incidents/router.ts`.
+- Assumption: pin categories are hazard, casualty, access and info, because a short fixed list is quick to pick, change it in `PIN_CATEGORIES` in `protocol/src/index.ts`.
+- Assumption: a private message is seen only by its sender and recipients; others get a `hidden` event with the same `seq`, because a missing number would look like lost data, change it in `backend/src/incidents/visibility.ts`.
+- Assumption: a message can be sent to someone who has just left, and they read it if they return, because failing the send would lose it, change it in `backend/src/incidents/store.ts`.
 - Assumption: a ticked recipient stays ticked if they leave, because a private message must never silently become public, change it in `frontend/src/components/ChatPanel.tsx`.
-- Assumption: a drone tag is a free id that the server does not check, because the backend has no fixed drone list to check against, change it in `optionalDrone()` in `backend/src/incidents/store.ts`.
-- Assumption: a failed pin is retried unchanged (Cancel to start again), because the server may already have it under that id, change it in `savePin` in `frontend/src/incident/incident.store.ts`.
+- Assumption: a failed pin or area is retried unchanged (Cancel to start again), because the server may already have it under that id, change it in `saveDraft` in `frontend/src/incident/incident.store.ts`.
 - Assumption: unsent messages and an unfinished pin are lost on refresh, because they were never confirmed, change it in `frontend/src/incident/incident.store.ts`.
-- Assumption: the chat starts folded on screens 1000 px or narrower, because it would cover the video and map buttons, change it in `frontend/src/incident/config.ts`.
+- Assumption: the chat starts folded on screens 1000 px or narrower, except phones where it has its own tab, because it would cover the video and map buttons, change it in `frontend/src/incident/config.ts`.
 
 ## History and review
 
-- Assumption: drone changes are recorded by the backend from what it actually delivered, checked every 0.5 s, so a drone already stale when an incident starts is recorded at once, change it in `noteDrones()` in `backend/src/incidents/store.ts`.
-- Assumption: the snapshot sent on subscribe already carries the history, so a late joiner needs no second request, change it in `snapshot()` in `backend/src/incidents/store.ts`.
-- Assumption: private messages you may not read do not appear in your timeline at all, because showing a placeholder would draw attention to them, change it in `timeline()` in `frontend/src/incident/review.ts`.
-- Assumption: only pins and messages are resent automatically after a reconnect, and only if the network or server failed (not if the server refused them); Start, Join, Leave and End wait for another click, because repeating them unasked would surprise people, change it in `reconnected` in `frontend/src/incident/incident.store.ts`.
-- Assumption: after 10 s without a connection the state reads "disconnected" (it keeps retrying), because "reconnecting" for minutes is misleading, change it in `frontend/src/incident/config.ts`.
-- Assumption: a server restart loses every incident and the browser says "this incident no longer exists", because storage is in memory, change it in `backend/src/incidents/store.ts`.
+- Assumption: drone changes are recorded by the backend from what it actually delivered, checked every 0.5 s, because the record must not depend on anyone watching, change it in `backend/src/incidents/watcher.ts`.
+- Assumption: the record holds drone freshness, flight changes, warnings and simulator actions, but not every drone position, because movement replay was not asked for, change it in `backend/src/incidents/watcher.ts`.
+- Assumption: the live "What has happened so far" list leaves out location moves (they are on the map); the closed record keeps them, change it in `frontend/src/components/Timeline.tsx`.
+- Assumption: only pins, areas and messages are resent automatically after a reconnect, and only if the network or server failed, because repeating Start, Join, Leave or End unasked would surprise people, change it in `reconnected` in `frontend/src/incident/incident.store.ts`.
+- Assumption: after 10 s without a connection the state reads "disconnected" while it keeps retrying, because "reconnecting" for minutes is misleading, change it in `frontend/src/incident/config.ts`.
+- Assumption: a server restart loses every incident, because storage is in memory, change it in `backend/src/incidents/store.ts`.
 - Assumption: review does not replay video, because recording it is out of scope, change it in `frontend/src/components/ReviewPanel.tsx`.
-
-## Overruled by the requirements (still how the app behaves today)
-
-- (F2) Assumption: any current participant can end an incident, because there are no roles, change it in `end()` in `backend/src/incidents/store.ts`.
-- (F2) Assumption: closing a tab does not remove you from the participant list, because only Leave creates a "left" event, change it in `backend/src/incidents/store.ts`.
-- (F2) Assumption: anyone can review an incident's public record; private messages need a key this tab held (also after you left, once it has ended), because there are no accounts, change it in `viewerFor()` in `backend/src/incidents/store.ts`.
-- (F3) Assumption: a person's location (not built yet) would come from the browser's geolocation and be optional, because the PDF allows mocked locations, change it in `frontend/src/incident/session.ts`.
-- (F1) Assumption: LIVE is 3 s or less, STALE up to 10 s, LOST after that, because healthy updates arrive every 0.5 to 1 s, change it in `frontend/src/incident/freshness.config.ts`.
-- (F1) Assumption: video is frozen after 2 s without a new frame and lost after 10 s, because a frozen picture must not look live (a 3 fps stutter still counts as live), change it in `frontend/src/incident/freshness.config.ts`.
-- (F1) Assumption: new fields inside known attributes appear automatically; a brand new attribute must be added to `DRONE_ATTRIBUTES` to be subscribed, because the socket has no wildcard (the PDF mentions FR-3.3), change it in `protocol/src/index.ts`.
-- (F4) Assumption: "sharing and pointing at places" means pins and messages, optionally tagged with a drone, because no screen or file sharing is described to us, change it in `backend/src/incidents/store.ts`.
-- (F4 (areas only)) Assumption: pins and messages cannot be edited or removed, because the record should stay honest and no remove action was asked for, change it in `backend/src/incidents/router.ts`.
-- (F6) Assumption: the history holds incident events and drone freshness changes, not drone positions, because the timeline asked for transitions and there is no movement replay, change it in `backend/src/incidents/watcher.ts`.
-- (F7) Assumption: the target is desktop Chrome, with a simple stacked layout on narrow screens, because the real device requirements are unknown, change it in `frontend/src/styles.css`.

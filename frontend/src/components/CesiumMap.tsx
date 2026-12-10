@@ -4,12 +4,14 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { DeviceInfo } from '@cockpit/protocol';
 import { config, type MapTerrain, type MapTiles } from '../config';
 import { useClock } from '../incident/clock';
-import { droneForClick, readPosition, telemetryAge } from '../incident/droneView';
-import { agoText, freshnessOf, type Freshness } from '../incident/freshness';
+import { droneForClick, readPosition, sourceTime } from '../incident/droneView';
+import { FRESHNESS_LABEL, agoText, liveness, type Freshness } from '../incident/freshness';
+import { freshnessConfig } from '../incident/freshness.config';
 import { useIncidentStore } from '../incident/incident.store';
 import { useTelemetryStore, type TelemetryState } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
 import { writeMirror, type MirrorItem } from './map-mirror';
+import { drawn, isShared, syncShared } from './map-shared';
 
 const HOME_FLY_HEIGHT_M = 1500;
 const PAN_MIN_HEIGHT_M = 400;
@@ -19,32 +21,34 @@ const COLOR_TRACK = Cesium.Color.fromCssColorString('#6D8AD3');
 
 /* Cockpit map assets (apps/cockpit/public/assets), copied into public/assets. */
 const DOCK_ICON = {
-  onlineSelected: 'assets/docks/online-selected-dock.svg',
-  onlineUnselected: 'assets/docks/online-unselected-dock.svg',
-  offlineSelected: 'assets/docks/offline-selected-dock.svg',
-  offlineUnselected: 'assets/docks/offline-unselected-dock.svg',
+  onlineSelected: '/assets/docks/online-selected-dock.svg',
+  onlineUnselected: '/assets/docks/online-unselected-dock.svg',
+  offlineSelected: '/assets/docks/offline-selected-dock.svg',
+  offlineUnselected: '/assets/docks/offline-unselected-dock.svg',
 };
-const DRONE_MODEL = { selected: 'assets/models/drone-model.glb', unselected: 'assets/models/unSelected-drone.glb' };
+const DRONE_MODEL = { selected: '/assets/models/drone-model.glb', unselected: '/assets/models/unSelected-drone.glb' };
 /* DEFAULT_DRONE_MODEL_STYLE in libs/shared/map devices-entities-sytles.ts */
 const DRONE_MODEL_STYLE = { minimumPixelSize: 86, maximumScale: 300, scale: 1.0 };
 const DOCK_SCALE_BY_DISTANCE = new Cesium.NearFarScalar(500, 0.9, 8000, 0.4);
-/* How a drone is drawn when its data is not live: tinted, faded and labelled. */
+/* How a drone is drawn when its position is not live: tinted, faded and labelled. */
+const css = (c: string) => Cesium.Color.fromCssColorString(c);
 const DRONE_TINT: Record<Freshness, { color: Cesium.Color; amount: number }> = {
   live: { color: Cesium.Color.WHITE, amount: 0 },
-  stale: { color: Cesium.Color.fromCssColorString('#fdb022').withAlpha(0.8), amount: 0.8 },
-  lost: { color: Cesium.Color.GRAY.withAlpha(0.45), amount: 0.9 },
+  delayed: { color: css('#fdb022'), amount: 0.5 },
+  stale: { color: css('#f16722').withAlpha(0.75), amount: 0.8 },
+  disconnected: { color: Cesium.Color.GRAY.withAlpha(0.45), amount: 0.9 },
+  unavailable: { color: Cesium.Color.GRAY.withAlpha(0.3), amount: 1 },
 };
 /* Label text and background: not-live drones get a solid warning chip. */
 const LABEL_STYLE: Record<Freshness, { text: Cesium.Color; background: Cesium.Color }> = {
-  live: { text: Cesium.Color.WHITE, background: Cesium.Color.fromCssColorString('#496dc8') },
-  stale: { text: Cesium.Color.BLACK, background: Cesium.Color.fromCssColorString('#fdb022') },
-  lost: { text: Cesium.Color.WHITE, background: Cesium.Color.fromCssColorString('#c62f24') },
+  live: { text: Cesium.Color.WHITE, background: css('#496dc8') },
+  delayed: { text: Cesium.Color.BLACK, background: css('#fdb022') },
+  stale: { text: Cesium.Color.BLACK, background: css('#f16722') },
+  disconnected: { text: Cesium.Color.WHITE, background: css('#c62f24') },
+  unavailable: { text: Cesium.Color.WHITE, background: css('#6a6a6e') },
 };
-/** What each drawn entity represents, for the hidden mirror list. */
-const drawn = new WeakMap<Cesium.Entity, { kind: MirrorItem['kind']; freshness: Freshness | null; selected: boolean }>();
-const PIN_PREFIX = 'pin:';
-const PIN_COLOR = Cesium.Color.fromCssColorString('#f16722');
 const STALE_AFTER_MS = 5000;
+const REDRAW_EVERY_MS = 250;
 /* Height reference: dotted drop line to the ground plus a height label beside the device. */
 const HEIGHT_LINE_MATERIAL = new Cesium.PolylineDashMaterialProperty({
   color: Cesium.Color.WHITE.withAlpha(0.8),
@@ -227,43 +231,6 @@ function panToDevice(viewer: Cesium.Viewer, state: TelemetryState, lastSeq: { cu
   });
 }
 
-/** One marker per confirmed pin, keyed by pin id so it can never be drawn twice. */
-function syncPins(viewer: Cesium.Viewer): void {
-  const pins = useIncidentStore.getState().pins;
-  const wanted = new Set(pins.map((p) => PIN_PREFIX + p.id));
-  for (const entity of viewer.entities.values.slice()) {
-    const id = String(entity.id);
-    if (id.startsWith(PIN_PREFIX) && !wanted.has(id)) viewer.entities.remove(entity);
-  }
-  for (const pin of pins) {
-    if (viewer.entities.getById(PIN_PREFIX + pin.id)) continue;
-    const short = pin.note.length > 28 ? `${pin.note.slice(0, 27)}…` : pin.note;
-    const entity = viewer.entities.add({
-      id: PIN_PREFIX + pin.id,
-      position: Cesium.Cartesian3.fromDegrees(pin.lon, pin.lat),
-      point: {
-        pixelSize: 14,
-        color: PIN_COLOR,
-        outlineColor: Cesium.Color.WHITE,
-        outlineWidth: 2,
-        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      },
-      label: {
-        text: `${pin.category ? `[${pin.category}] ` : ''}${short} · ${pin.createdByName}`,
-        font: '12px Inter, sans-serif',
-        showBackground: true,
-        backgroundColor: Cesium.Color.fromCssColorString('#1e1e20').withAlpha(0.85),
-        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-        pixelOffset: new Cesium.Cartesian2(0, -14),
-        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      },
-    });
-    drawn.set(entity, { kind: 'pin', freshness: null, selected: false });
-  }
-}
-
 /** Where on the ground a click landed. */
 function groundAt(viewer: Cesium.Viewer, at: Cesium.Cartesian2): { lat: number; lon: number } | null {
   const ray = viewer.camera.getPickRay(at);
@@ -299,7 +266,7 @@ function syncEntities(
       syncHeightReference(viewer, device.id, loc.longitude, loc.latitude, dockGround, dockGround, `${formatHeight(loc.altitude)} ASL`);
       const online = connected && now - (dd?.heartbeat?.device_heartbeat_timestamp ?? 0) < STALE_AFTER_MS;
       const dockSelected = byId.get(device.droneId ?? '')?.id === state.selectedDeviceId;
-      drawn.set(entity, { kind: 'dock', freshness: null, selected: dockSelected });
+      drawn.set(entity, { kind: 'dock', freshness: null, selected: dockSelected, status: null });
       if (!entity.billboard) {
         entity.billboard = new Cesium.BillboardGraphics({
           width: 44,
@@ -345,8 +312,9 @@ function syncEntities(
     const heading = typeof yaw === 'number' ? yaw : 0;
     const height = pos.height ?? 0;
     const elevation = pos.elevation ?? height;
-    const age = telemetryAge(dd, state.arrivedAt[device.id], now);
-    const freshness = freshnessOf(age, connected);
+    const reportedAt = sourceTime('global_position', dd?.global_position) ?? state.arrivedAt[device.id]?.global_position;
+    const age = reportedAt === undefined ? null : Math.max(0, now - reportedAt);
+    const freshness = liveness(age, freshnessConfig.drone, connected);
     // Heights are drawn relative to the ground at the take-off point: take-off ASL maps to that ground.
     const home = dd?.global_position?.home_position;
     const homeGround =
@@ -382,7 +350,7 @@ function syncEntities(
     const text =
       freshness === 'live'
         ? `${device.name} ${status}`.trim()
-        : `${device.name} · ${freshness.toUpperCase()} · ${agoText(age)}`;
+        : `${device.name} · ${FRESHNESS_LABEL[freshness].toUpperCase()} · ${agoText(age)}`;
     entity.label!.text = new Cesium.ConstantProperty(selected ? `▶ ${text}` : text);
     entity.label!.fillColor = new Cesium.ConstantProperty(LABEL_STYLE[freshness].text);
     entity.label!.style = new Cesium.ConstantProperty(Cesium.LabelStyle.FILL);
@@ -391,7 +359,7 @@ function syncEntities(
     entity.model!.color = new Cesium.ConstantProperty(DRONE_TINT[freshness].color);
     entity.model!.colorBlendMode = new Cesium.ConstantProperty(Cesium.ColorBlendMode.MIX);
     entity.model!.colorBlendAmount = new Cesium.ConstantProperty(DRONE_TINT[freshness].amount);
-    drawn.set(entity, { kind: 'drone', freshness, selected });
+    drawn.set(entity, { kind: 'drone', freshness, selected, status: null });
 
     const track = state.track[device.id];
     if (track && track.length >= 2) {
@@ -406,9 +374,9 @@ function syncEntities(
 
   for (const entity of viewer.entities.values.slice()) {
     const id = String(entity.id);
-    if (!id.startsWith(PIN_PREFIX) && !byId.has(ownerId(id))) viewer.entities.remove(entity);
+    if (!isShared(id) && !byId.has(ownerId(id))) viewer.entities.remove(entity);
   }
-  syncPins(viewer);
+  syncShared(viewer);
 
   viewer.scene.requestRender();
 }
@@ -471,9 +439,9 @@ export function CesiumMap() {
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
       const incidents = useIncidentStore.getState();
-      if (incidents.placingPin) {
+      if (incidents.mode) {
         const spot = groundAt(viewer, movement.position);
-        if (spot) incidents.placePin(spot.lat, spot.lon);
+        if (spot) incidents.mapClick(spot.lat, spot.lon);
         return;
       }
       // Everything under the pointer: a neighbour's label can lie on top of the icon clicked.
@@ -485,26 +453,32 @@ export function CesiumMap() {
       if (droneId) select(droneId);
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-    const redraw = (state: TelemetryState) => {
-      syncEntities(viewer, state, flownHome, ground);
+    const redraw = () => {
+      syncEntities(viewer, useTelemetryStore.getState(), flownHome, ground);
       if (mirrorRef.current) writeMirror(mirrorRef.current, readMarkers(viewer));
     };
-    redraw(useTelemetryStore.getState());
+    redraw();
+    // Telemetry arrives many times a second; drawing a few times a second is enough and far cheaper.
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      waiting ??= setTimeout(() => {
+        waiting = undefined;
+        redraw();
+      }, REDRAW_EVERY_MS);
+    };
     const unsubscribe = useTelemetryStore.subscribe((state) => {
-      redraw(state);
+      soon();
       panToDevice(viewer, state, lastPanSeq, ground);
     });
-    // Redraw on the clock too, so a drone that goes silent changes its look.
-    const unsubscribeClock = useClock.subscribe(() => redraw(useTelemetryStore.getState()));
-
-    const unsubscribePins = useIncidentStore.subscribe((state, previous) => {
-      if (state.pins !== previous.pins) redraw(useTelemetryStore.getState());
-    });
+    // Redraw on the clock too, so a source that goes silent changes its look.
+    const unsubscribeClock = useClock.subscribe(soon);
+    const unsubscribeIncident = useIncidentStore.subscribe(soon);
 
     return () => {
       unsubscribe();
       unsubscribeClock();
-      unsubscribePins();
+      unsubscribeIncident();
+      clearTimeout(waiting);
       handler.destroy();
       viewerRef.current = null;
       viewer.destroy();

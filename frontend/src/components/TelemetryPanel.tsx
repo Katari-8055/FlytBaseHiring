@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import { bug } from '../bugs';
 import { useClock } from '../incident/clock';
-import { agoText } from '../incident/freshness';
+import { FRESHNESS_LABEL, agoText, type Freshness } from '../incident/freshness';
+import { useVideoState } from '../incident/video.store';
 import { useIncidentStore } from '../incident/incident.store';
 import { MessageList } from './MessageList';
 import { useDroneViews } from '../incident/useDroneView';
@@ -18,6 +19,14 @@ function windLabel(dir: unknown): string {
   return typeof dir === 'number' ? (WIND_DIRS[dir + 1] ?? '') : '';
 }
 
+function Part({ label, testid, freshness }: { label: string; testid: string; freshness: Freshness }) {
+  return (
+    <span className={`pill fresh-${freshness}`} data-testid={testid} data-freshness={freshness}>
+      {label}: {FRESHNESS_LABEL[freshness]}
+    </span>
+  );
+}
+
 /** Everything about the selected drone. All of it comes from that one drone's data. */
 export function TelemetryPanel() {
   const selected = useTelemetryStore((s) => s.selectedDeviceId);
@@ -25,11 +34,15 @@ export function TelemetryPanel() {
   const data = useTelemetryStore((s) => s.data);
   const connected = useClock((s) => s.status === 'connected');
   const viewOf = useDroneViews();
+  const video = useVideoState();
+  const warnings = useTelemetryStore((s) => s.warnings);
   const session = useIncidentStore((s) => s.session);
   const messages = useIncidentStore((s) => s.messages);
   const participants = useIncidentStore((s) => s.participants);
 
-  const device = devices.find((d) => d.id === selected);
+  const gone = useTelemetryStore((s) => (selected ? s.removed[selected] : undefined));
+
+  const device = devices.find((d) => d.id === selected) ?? gone;
   const droneId = device?.type === 'drone' ? device.id : device?.droneId;
   const looked = useRef<{ now?: string; before?: string }>({});
   if (droneId !== looked.current.now) looked.current = { before: looked.current.now, now: droneId };
@@ -70,6 +83,7 @@ export function TelemetryPanel() {
       data-testid={TESTIDS.dronePanel}
       data-drone-id={view?.id}
       data-freshness={view?.freshness}
+      data-position-freshness={view?.positionFreshness}
       data-age-ms={view?.ageMs ?? undefined}
       data-flight-status={view?.flightStatus ?? undefined}
       data-lat={view?.position?.latitude}
@@ -84,15 +98,28 @@ export function TelemetryPanel() {
 
       {view && (
         <>
+          {view.removed && (
+            <p className="incident-error" role="status">
+              This drone was removed from the simulation. Its information is no longer available.
+            </p>
+          )}
           <div className="drone-freshness">
-            <span className={`pill fresh-${view.freshness}`} data-testid={TESTIDS.droneFreshness}>
-              {view.freshness.toUpperCase()}
-            </span>
+            <Part label="Telemetry" testid={TESTIDS.droneFreshness} freshness={view.freshness} />
+            <Part label="Position" testid={TESTIDS.dronePartPosition} freshness={view.positionFreshness} />
+            <Part label="Video" testid={TESTIDS.dronePartVideo} freshness={video.droneId === view.id ? video.freshness : 'unavailable'} />
             <span className="muted" data-testid={TESTIDS.droneUpdated}>
               {view.ageMs === null ? 'no data received yet' : `updated ${agoText(view.ageMs)}`}
-              {!connected && ' · disconnected'}
+              {!connected && ' · you are disconnected'}
             </span>
           </div>
+          <ul className="drone-warnings" data-testid={TESTIDS.droneWarnings} aria-label="Warnings">
+            {(warnings[view.id] ?? []).map((w) => (
+              <li key={w.id} className={`warning-${w.level}`} data-testid={TESTIDS.droneWarning}>
+                {w.message} <span className="muted">{new Date(w.timestamp).toLocaleTimeString()}</span>
+              </li>
+            ))}
+            {(warnings[view.id] ?? []).length === 0 && <li className="muted">No warnings</li>}
+          </ul>
           <dl className="drone-facts">
             <dt>ID</dt>
             <dd data-testid={TESTIDS.droneId}>{view.id}</dd>

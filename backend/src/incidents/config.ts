@@ -9,4 +9,12 @@ export const incidentConfig = {
   maxTokenLength: 100,
   /** How often drone telemetry age is checked for the history. */
   watchEveryMs: 500,
+  /** A socket that comes back within this time (page refresh, quick kick) is not recorded as disconnected. */
+  disconnectGraceMs: 2000,
+  /** A location is written to the record when it moved this far... */
+  recordMoveMetres: 10,
+  /** ...and not more often than this. */
+  recordMoveEveryMs: 3000,
+  /** Smaller changes than this count as standing still. */
+  stillMetres: 3,
 };

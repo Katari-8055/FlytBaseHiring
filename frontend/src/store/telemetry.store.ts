@@ -33,12 +33,17 @@ export interface RigAlert extends AlertPayload {
 export type TrackPoint = [lon: number, lat: number, asl: number];
 
 const MAX_ALERTS = 20;
+const MAX_WARNINGS = 5;
 const MAX_TRACK = 2000;
 
 let alertSeq = 0;
 
 export interface TelemetryState {
   devices: DeviceInfo[];
+  /** Drones that were taken out of the simulation while this page was open. */
+  removed: Record<string, DeviceInfo>;
+  /** The latest warnings per drone, kept after the pop-up has gone. */
+  warnings: Record<string, RigAlert[]>;
   selectedDeviceId: string | null;
   data: Record<string, DeviceData>;
   /** When each attribute last arrived: arrivedAt[deviceId][attribute], epoch ms. */
@@ -58,6 +63,8 @@ export interface TelemetryState {
 
 export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   devices: [],
+  removed: {},
+  warnings: {},
   selectedDeviceId: null,
   panRequest: null,
   data: {},
@@ -66,14 +73,19 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   alerts: [],
 
   setDevices(devices) {
-    const { selectedDeviceId: current, data, arrivedAt, track } = get();
+    const { selectedDeviceId: current, data, arrivedAt, track, devices: before, removed: gone } = get();
     const ids = new Set(devices.map((d) => d.id));
-    const stillThere = current !== null && ids.has(current);
+    const removed = Object.fromEntries(
+      [...Object.values(gone), ...before.filter((d) => d.type === 'drone')].filter((d) => !ids.has(d.id)).map((d) => [d.id, d]),
+    );
+    // A removed drone stays selected and reads "unavailable", rather than silently becoming another drone.
+    const stillThere = current !== null && (ids.has(current) || current in removed);
     const firstDrone = devices.find((d) => d.type === 'drone')?.id ?? devices[0]?.id ?? null;
     const prune = <T,>(rec: Record<string, T>): Record<string, T> =>
       Object.fromEntries(Object.entries(rec).filter(([id]) => ids.has(id)));
     set({
       devices,
+      removed,
       selectedDeviceId: stillThere ? current : firstDrone,
       data: prune(data),
       arrivedAt: prune(arrivedAt),
@@ -119,7 +131,11 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
     set((s) => {
       const entry: RigAlert = { ...alert, deviceId, id: `a-${++alertSeq}` };
       const alerts = [...s.alerts, entry];
-      return { alerts: alerts.length > MAX_ALERTS ? alerts.slice(-MAX_ALERTS) : alerts };
+      const warnings =
+        alert.level === 'info'
+          ? s.warnings
+          : { ...s.warnings, [deviceId]: [...(s.warnings[deviceId] ?? []), entry].slice(-MAX_WARNINGS) };
+      return { alerts: alerts.length > MAX_ALERTS ? alerts.slice(-MAX_ALERTS) : alerts, warnings };
     });
   },
 
@@ -128,6 +144,6 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   },
 
   reset() {
-    set({ devices: [], selectedDeviceId: null, data: {}, arrivedAt: {}, track: {}, alerts: [], panRequest: null });
+    set({ devices: [], removed: {}, warnings: {}, selectedDeviceId: null, data: {}, arrivedAt: {}, track: {}, alerts: [], panRequest: null });
   },
 }));

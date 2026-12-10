@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { bug } from '../bugs';
 import { useClock } from '../incident/clock';
-import { videoFreshness, videoStatus } from '../incident/freshness';
+import { FRESHNESS_LABEL, agoText, videoFreshness } from '../incident/freshness';
+import { useVideoState } from '../incident/video.store';
 import { freshnessConfig } from '../incident/freshness.config';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
@@ -34,6 +35,9 @@ function VideoFeed({ droneId, name, url }: { droneId?: string; name?: string; ur
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<WhepState>('connecting');
   const connected = useClock((s) => s.status === 'connected');
+  // Re-render on the page clock, so "still loading" eventually becomes "disconnected".
+  useClock((s) => s.now);
+  const openedAt = useRef(Date.now());
   const enabled = url !== null;
   const frameAgeMs = useFrameAge(videoRef, enabled);
 
@@ -43,36 +47,36 @@ function VideoFeed({ droneId, name, url }: { droneId?: string; name?: string; ur
     return playWhep(url, el, setState);
   }, [url]);
 
-  const status = videoStatus({ enabled, reconnecting: state === 'reconnecting', frameAgeMs, connected });
+  const freshness = videoFreshness({
+    enabled,
+    reconnecting: state === 'reconnecting',
+    frameAgeMs,
+    openForMs: Date.now() - openedAt.current,
+    connected,
+  });
+  const loading = freshness === 'unavailable' && enabled;
+  const word = !enabled ? 'off' : loading ? 'loading' : freshness;
+
+  useEffect(() => {
+    useVideoState.setState({ droneId: droneId ?? null, freshness });
+  }, [droneId, freshness]);
 
   return (
-    <div
-      className="video-tile"
-      data-testid={TESTIDS.videoTile}
-      data-drone-id={droneId}
-      data-video-status={status}
-      data-freshness={videoFreshness(status, frameAgeMs)}
-    >
+    <div className="video-tile" data-testid={TESTIDS.videoTile} data-drone-id={droneId} data-video-status={word} data-freshness={freshness}>
       <div className="video-header">
         <span>FPV {name ? `· ${name}` : ''}</span>
-        <span className={`muted video-state video-state-${status}`} data-testid={TESTIDS.videoState}>
-          {status}
+        <span className={`video-state video-state-${word}`} data-testid={TESTIDS.videoState}>
+          {loading ? 'loading' : enabled ? FRESHNESS_LABEL[freshness] : 'Unavailable'}
         </span>
       </div>
       {enabled ? (
         <div className="video-frame">
-          <video
-            data-testid={TESTIDS.videoPlayer}
-            data-state={state}
-            ref={videoRef}
-            autoPlay
-            muted
-            playsInline
-            className="video-player"
-          />
-          {status !== 'live' && (
+          <video data-testid={TESTIDS.videoPlayer} data-state={state} ref={videoRef} autoPlay muted playsInline className="video-player" />
+          {freshness !== 'live' && (
             <div className="video-overlay" data-testid={TESTIDS.videoOverlay}>
-              {status === 'loading' ? `Loading ${name ?? 'video'}…` : 'Not live'}
+              {loading
+                ? `Loading ${name ?? 'video'}…`
+                : `Not live: ${frameAgeMs === null ? 'no picture' : `last picture ${agoText(frameAgeMs)}`}`}
             </div>
           )}
         </div>
@@ -88,11 +92,12 @@ function VideoFeed({ droneId, name, url }: { droneId?: string; name?: string; ur
 export function VideoTile() {
   const selected = useTelemetryStore((s) => s.selectedDeviceId);
   const devices = useTelemetryStore((s) => s.devices);
-  const device = devices.find((d) => d.id === selected);
+  const gone = useTelemetryStore((s) => (selected ? s.removed[selected] : undefined));
+  const device = devices.find((d) => d.id === selected) ?? gone;
   const droneId = device?.type === 'drone' ? device.id : device?.droneId;
   const video = useTelemetryStore((s) => (droneId ? s.data[droneId]?.video : undefined));
   const url = video?.enabled === true && video.url ? video.url : null;
-  const name = devices.find((d) => d.id === droneId)?.name;
+  const name = gone?.name ?? devices.find((d) => d.id === droneId)?.name;
   const firstUrl = useRef<string | null>(null);
   firstUrl.current ??= url;
 

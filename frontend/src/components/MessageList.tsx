@@ -32,6 +32,7 @@ export function MessageList({ messages, participants, selfId, testId }: Props) {
             data-message-id={m.id}
             data-from-id={m.from}
             data-private={isPrivate}
+            data-delivery={m.from === selfId ? 'sent' : 'received'}
             data-drone-id={m.droneId ?? undefined}
           >
             <div className="message-meta">

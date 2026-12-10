@@ -1,6 +1,8 @@
 # Gap analysis (Stage 0)
 
-Checked on 11 Dec 2026 against [requirements.md](requirements.md). No code was changed.
+Checked on 11 Dec 2026 against [requirements.md](requirements.md). No code was changed in Stage 0.
+
+**The tables below are the state BEFORE Stage 1.** What changed is in [After Stage 1](#after-stage-1) at the end.
 
 How it was checked:
 
@@ -132,3 +134,20 @@ F2 protects everything about the **incident** (record, people, pins, messages, l
 
 - 12 switchable bugs. In Stage B: rename `ended_mutation` to cover `ended_still_open`, add `record_editable`, `old_area_current`, `ghost_presence`.
 - The tester (26 scenarios). It must be updated after F1 and F2, because joining and the state names change.
+
+## After Stage 1
+
+All of FR-1.1 to FR-5.3 and 8.1, 8.4, 8.5 are built and covered by unit tests; the main paths were also driven in real browsers.
+
+Still Partial:
+
+| ID | What is left |
+|---|---|
+| FR-4.1 share what you see | note only, no photo (Stage 5.5) |
+| 8.3 bad networks | reconnect and catch-up work; video is not paused first on a poor link (Stage 5.4) |
+| 6.4 Did it land / urgent | Stage 5.1 |
+| 6.5 requests to the drone team | Stage 5.2 |
+| 6.6 low battery warning | warnings show in the drone panel when the simulator sends them; threshold warnings are Stage 5.3 |
+| 6.1 where the drone is looking | heading only, no camera footprint (known gap) |
+| 6.7 shift change | ownership cannot be handed to someone else (known gap) |
+| 6.8 learning from it | no step-through replay (known gap) |

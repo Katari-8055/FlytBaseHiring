@@ -4,16 +4,16 @@ If you are asked to "continue", resume from the first unchecked item.
 
 ## Stages
 - [x] Stage 0: gap analysis (`docs/gap-analysis.md`), assumptions cleaned
-- [ ] Stage 1: core fixes
-  - [ ] 1.1 freshness (five states, one config)
-  - [ ] 1.2 access (invite link, owner key, review token)
-  - [ ] 1.3 presence
-  - [ ] 1.4 incident picture (elapsed time, locations, incident location)
-  - [ ] 1.5 areas and pins
-  - [ ] 1.6 messages
-  - [ ] 1.7 record
-  - [ ] 1.8 drone detail
-  - [ ] vitest for every new rule
+- [x] Stage 1: core fixes
+  - [x] 1.1 freshness (five states, one config)
+  - [x] 1.2 access (invite link, owner key, review token)
+  - [x] 1.3 presence
+  - [x] 1.4 incident picture (elapsed time, locations, incident location)
+  - [x] 1.5 areas and pins
+  - [x] 1.6 messages
+  - [x] 1.7 record
+  - [x] 1.8 drone detail
+  - [x] vitest for every new rule
 - [ ] Stage 2: bug flags (16) and docs/bugs.md
 - [ ] Stage 3: tester
 - [ ] Stage 4: matrix run

@@ -1,13 +1,26 @@
-/** What this tab remembers. sessionStorage only: the key must never reach the DOM, logs or URLs. */
+/** What this tab remembers. sessionStorage only: keys must never reach the DOM, logs or URLs. */
 export interface IncidentSession {
   incidentId: string;
   participantId: string;
   key: string;
+  /** Set for the person who started the incident: ends it and reads the record. */
+  ownerKey?: string;
+  /** The invite token this tab used or created, so the link can be shown again. */
+  inviteToken: string;
+}
+
+/** Incidents this tab started, so their record can be opened later. */
+export interface OwnedIncident {
+  incidentId: string;
+  title: string;
+  ownerKey: string;
+  /** So the owner can get back in after leaving. */
+  inviteToken: string;
 }
 
 const SESSION = 'incident.session';
 const CLIENT_ID = 'incident.clientId';
-const PAST_KEYS = 'incident.keys';
+const OWNED = 'incident.owned';
 
 /** Random id. Uses getRandomValues so it also works on plain http from another machine. */
 export function newId(): string {
@@ -24,31 +37,30 @@ export function getClientId(): string {
   return id;
 }
 
-export function loadSession(): IncidentSession | null {
+function read<T>(name: string, fallback: T): T {
   try {
-    const s = JSON.parse(sessionStorage.getItem(SESSION) ?? 'null') as IncidentSession | null;
-    return s?.incidentId && s.participantId && s.key ? s : null;
+    return (JSON.parse(sessionStorage.getItem(name) ?? 'null') as T | null) ?? fallback;
   } catch {
-    return null;
+    return fallback;
   }
+}
+
+export function loadSession(): IncidentSession | null {
+  const s = read<IncidentSession | null>(SESSION, null);
+  return s?.incidentId && s.participantId && s.key ? s : null;
 }
 
 export function saveSession(session: IncidentSession | null): void {
-  if (!session) {
-    sessionStorage.removeItem(SESSION);
-    return;
-  }
-  sessionStorage.setItem(SESSION, JSON.stringify(session));
-  sessionStorage.setItem(PAST_KEYS, JSON.stringify({ ...pastKeys(), [session.incidentId]: session.key }));
+  if (session) sessionStorage.setItem(SESSION, JSON.stringify(session));
+  else sessionStorage.removeItem(SESSION);
 }
 
-function pastKeys(): Record<string, string> {
-  try {
-    return (JSON.parse(sessionStorage.getItem(PAST_KEYS) ?? '{}') as Record<string, string> | null) ?? {};
-  } catch {
-    return {};
-  }
+export const ownedIncidents = (): OwnedIncident[] => read<OwnedIncident[]>(OWNED, []);
+
+export function rememberOwned(owned: OwnedIncident): void {
+  const others = ownedIncidents().filter((o) => o.incidentId !== owned.incidentId);
+  sessionStorage.setItem(OWNED, JSON.stringify([...others, owned]));
 }
 
-/** The last key this tab held for an incident, so private messages can be reviewed later. */
-export const reviewKey = (incidentId: string): string | undefined => pastKeys()[incidentId];
+export const inviteLink = (token: string): string => `${window.location.origin}/join/${token}`;
+export const reviewLink = (token: string): string => `${window.location.origin}/review/${token}`;

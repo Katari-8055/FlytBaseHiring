@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { DEVICES_TOPIC } from '@cockpit/protocol';
 import type { DeviceInfo } from '@cockpit/protocol';
 import { apiFetch } from '../api/client';
@@ -17,12 +17,24 @@ import { DeviceList } from '../components/DeviceList';
 import { IncidentBar } from '../components/IncidentBar';
 import { ParticipantList } from '../components/ParticipantList';
 import { SocketBadge } from '../components/SocketBadge';
+import { Timeline } from '../components/Timeline';
 import { TelemetryPanel } from '../components/TelemetryPanel';
 import { VideoTile } from '../components/VideoTile';
 
 const CesiumMap = lazy(() => import('../components/CesiumMap').then((m) => ({ default: m.CesiumMap })));
 
-export function CockpitPage() {
+const TABS = [
+  ['map', 'Map'],
+  ['incident', 'Incident'],
+  ['drones', 'Drones'],
+  ['chat', 'Chat'],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+/** `guest`: someone who came by invite link, who gets this incident and nothing else of the operator's. */
+export function CockpitPage({ guest = false }: { guest?: boolean }) {
+  // Only used on a phone, where there is room for one thing at a time.
+  const [tab, setTab] = useState<Tab>('map');
   const devices = useTelemetryStore((s) => s.devices);
   const setDevices = useTelemetryStore((s) => s.setDevices);
 
@@ -46,22 +58,29 @@ export function CockpitPage() {
   useEffect(() => startClock(), []);
 
   return (
-    <div className="cockpit">
+    <div className="cockpit" data-tab={tab} data-guest={guest}>
       <header className="cockpit-top">
         <div className="brand">FlytBase Cockpit</div>
         <div className="top-right">
           <SocketBadge />
-          <a className="dashboard-link" href={`${config.apiUrl}/dashboard`} target="_blank" rel="noreferrer">
-            Control panel →
-          </a>
+          {!guest && (
+            <a className="dashboard-link" href={`${config.apiUrl}/dashboard`} target="_blank" rel="noreferrer">
+              Control panel →
+            </a>
+          )}
         </div>
       </header>
       <aside className="cockpit-left">
-        <IncidentBar />
-        <ParticipantList />
-        <PinList />
-        <DeviceList />
-        <TelemetryPanel />
+        <div className="group-incident">
+          <IncidentBar />
+          <ParticipantList />
+          <PinList />
+          <Timeline />
+        </div>
+        <div className="group-drones">
+          <DeviceList />
+          <TelemetryPanel />
+        </div>
       </aside>
       <main className="cockpit-map">
         <Suspense fallback={<div className="map-loading">Loading map…</div>}>
@@ -73,6 +92,13 @@ export function CockpitPage() {
         <ChatPanel />
         <ReviewPanel />
       </main>
+      <nav className="tabbar" aria-label="Sections">
+        {TABS.map(([id, label]) => (
+          <button key={id} type="button" data-testid={`tab-${id}`} aria-pressed={tab === id} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </nav>
       <AlertToasts />
     </div>
   );

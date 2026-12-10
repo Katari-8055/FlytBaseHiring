@@ -3,17 +3,17 @@ import type { ChatMessage, IncidentEvent, IncidentSnapshot, Participant } from '
 import { ReviewPanel } from '../components/ReviewPanel';
 import { useIncidentStore } from './incident.store';
 import { closeReview, openReview, timeline } from './review';
-import { saveSession } from './session';
 
 const at = '2026-12-10T10:00:00.000Z';
-const me: Participant = { id: 'p1', name: 'Asha', joinedAt: at, leftAt: null };
-const session = { incidentId: 'i1', participantId: 'p1', key: 'secret-key' };
+const me: Participant = { id: 'p1', name: 'Asha', joinedAt: at, leftAt: null, role: 'field' as const, presence: 'connected' as const, presenceAt: '2026-12-10T10:00:00.000Z', location: null };
+const session = { incidentId: 'i1', participantId: 'p1', key: 'secret-key', inviteToken: 'tok' };
 
 const snapshot: IncidentSnapshot = {
-  incident: { id: 'i1', title: 'Fire', status: 'active', createdAt: at, endedAt: null, createdByName: 'Asha' },
+  incident: { id: 'i1', title: 'Fire', status: 'active', createdAt: at, endedAt: null, createdByName: 'Asha', location: null },
   participants: [me],
   events: [],
   pins: [],
+  areas: [],
   messages: [],
   lastSeq: 6,
 };
@@ -26,6 +26,7 @@ const message = (seq: number): ChatMessage => ({
   text: `text ${seq}`,
   droneId: null,
   at,
+  context: { incidentLocation: null, authorLocation: null, dronePosition: null },
 });
 
 const sent = (seq: number): IncidentEvent => ({
@@ -135,12 +136,31 @@ describe('delivery', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('says the incident no longer exists after a server restart', async () => {
+  it('says the incident no longer exists after a server restart', () => {
     store().receive({ kind: 'snapshot', snapshot });
-    answer = () => json({ error: 'this incident no longer exists' }, 404);
-    await act(() => store().reconnected());
+    store().receive({ kind: 'refused', reason: 'unknown_incident' });
     expect(store().session).toBeNull();
     expect(store().error).toBe('this incident no longer exists');
+  });
+
+  it('keeps the history for a late joiner, each event once and in order', () => {
+    store().receive({ kind: 'snapshot', snapshot });
+    live(7);
+    live(7);
+    const seqs = store().events.map((e) => e.seq);
+    expect(seqs.at(-1)).toBe(7);
+    expect(new Set(seqs).size).toBe(seqs.length);
+  });
+
+  it('wipes everything shared when access ends', () => {
+    store().receive({ kind: 'snapshot', snapshot });
+    live(7);
+    store().receive({ kind: 'refused', reason: 'ended' });
+    expect(store().incident?.status).toBe('ended');
+    expect(store().messages).toEqual([]);
+    expect(store().participants).toEqual([]);
+    live(8);
+    expect(store().messages).toEqual([]);
   });
 
   it('after reconnecting, resends what the network lost with the same id, but not what the server refused', async () => {
@@ -149,17 +169,17 @@ describe('delivery', () => {
     await act(() => store().sendMessage('lost', { text: 'a', to: 'everyone', droneId: null }));
     answer = () => json({ error: 'text is required' }, 400);
     await act(() => store().sendMessage('refused', { text: 'b', to: 'everyone', droneId: null }));
-    act(() => store().placePin(1, 2));
+    act(() => (store().setMode({ kind: 'pin' }), store().mapClick(1, 2)));
     answer = () => Promise.reject(new TypeError('offline'));
-    await act(() => store().savePin({ note: 'gas', category: null, droneId: null }));
-    const pinId = store().pinDraft!.id;
+    await act(() => store().saveDraft({ note: 'gas', category: null, droneId: null }));
+    const pinId = store().draft!.id;
 
     requests = [];
     answer = (url) => (url.includes('/events') ? eventsReply([]) : json({}));
     await act(() => store().reconnected());
     expect(requests.flatMap((r) => (r.body ? [r.body.id] : []))).toEqual(['lost', pinId]);
     expect(store().outbox.map((o) => `${o.id}:${o.status}`)).toEqual(['lost:sent', 'refused:failed']);
-    expect(store().pinDraft).toBeNull();
+    expect(store().draft).toBeNull();
   });
 });
 
@@ -175,28 +195,26 @@ describe('review', () => {
   it('lists events in seq order even with identical timestamps, leaving hidden ones out', () => {
     const entries = timeline(events, () => 'Drone 7');
     expect(entries.map((e) => e.seq)).toEqual([1, 2, 3]);
-    expect(entries[2]).toMatchObject({ who: 'System', what: 'Drone 7 went STALE', droneId: 'drone-7' });
+    expect(entries[2]).toMatchObject({ who: 'System', what: 'Drone 7 data is Stale', droneId: 'drone-7' });
   });
 
-  it('reads with the key this tab had, and never shows it', async () => {
-    saveSession(session);
-    saveSession(null);
-    answer = () => eventsReply(events, 'ended');
+  it('reads the record with the owner key and never shows that key', async () => {
+    answer = () => json({ ...snapshot, events, incident: { ...snapshot.incident, status: 'ended', endedAt: at } });
     const { container } = render(<ReviewPanel />);
-    act(() => openReview('i1'));
+    act(() => openReview({ incidentId: 'i1', ownerKey: 'owner-secret' }));
     await settle();
-    expect(requests[0].key).toBe('secret-key');
+    expect(requests[0].url).toMatch(/\/api\/incidents\/i1$/);
     expect(screen.getAllByTestId('review-entry').map((li) => li.dataset.eventSeq)).toEqual(['1', '2', '3']);
-    expect(container.innerHTML).not.toContain('secret-key');
+    expect(container.innerHTML).not.toContain('owner-secret');
     fireEvent.click(screen.getByTestId('review-close'));
     expect(screen.queryByTestId('review-panel')).toBeNull();
   });
 
-  it('says when the incident no longer exists', async () => {
-    answer = () => json({ error: 'this incident no longer exists' }, 404);
+  it('says when there is no record to read', async () => {
+    answer = () => json({ error: 'not found' }, 404);
     render(<ReviewPanel />);
-    act(() => openReview('i1'));
+    act(() => openReview({ token: 'nope' }));
     await settle();
-    expect(screen.getByTestId('review-error')).toHaveTextContent('this incident no longer exists');
+    expect(screen.getByTestId('review-error')).toHaveTextContent('No record here');
   });
 });

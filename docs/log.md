@@ -166,3 +166,15 @@
 - Added `docs/requirements.md`. Checked the running app against it: `docs/gap-analysis.md` (6 done, 13 partial, 6 missing requirements).
 - Moved assumptions that conflict with the requirements into their own list in `docs/assumptions.md`.
 - No code changed.
+
+## 2026-12-11 Stage 1: core fixes
+
+- **What:** five freshness states; invite link, owner key and review token; presence; participant and incident locations;
+  areas that can be replaced; private and group messages; full read-only record; live timeline for late joiners; phone tabs.
+  The code for all 16 switchable bugs is already in place (off by default).
+- **Why:** the gap analysis found 6 requirements Missing and 13 Partial.
+- **Tested:** `npm run typecheck`, `npm test` (backend 38, frontend 72, simulator 13, protocol 2). A 17-step walk-through with
+  three real browsers (one phone sized), and a fault run: telemetry drop for one drone, video freeze, removed drone.
+- **Failed, then fixed:** chat tab on a phone opened folded; a removed drone vanished from the panel instead of reading
+  Unavailable; a busy phone page showed as disconnected for 6 s.
+- **Seen, left as is:** during a video freeze the label once went from Stale back to Delayed (a late frame arrived). It was never Live.

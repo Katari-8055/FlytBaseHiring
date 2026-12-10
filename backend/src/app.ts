@@ -3,10 +3,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
-import { parseParticipantTopic, participantTopic } from '@cockpit/protocol';
+import { FRESHNESS_CONFIG, parseParticipantTopic, participantTopic } from '@cockpit/protocol';
 import type { Command, CommandAck, IncidentMessage } from '@cockpit/protocol';
 import { bug } from './bugs.js';
-import { incidentErrors, incidentRouter } from './incidents/router.js';
+import { incidentErrors, incidentRouter, inviteRouter, reviewRouter } from './incidents/router.js';
+import { PresenceTracker } from './incidents/presence.js';
 import { IncidentStore } from './incidents/store.js';
 import { incidentConfig } from './incidents/config.js';
 import { canReadMessage, eventFor } from './incidents/visibility.js';
@@ -40,7 +41,17 @@ export function createApp(opts: AppOptions) {
   let simConnected = false;
   let faults: FaultController | undefined;
 
-  const incidents = new IncidentStore({
+  // Records drone flight changes and warnings in running incidents.
+  const watcher: DroneWatcher = new DroneWatcher(opts.orgId, (activity) => incidents.noteSystem(activity));
+
+  const sendTo = (incidentId: string, participantId: string, message: IncidentMessage) =>
+    hub.sendPrivate(participantTopic(opts.orgId, incidentId, participantId), message);
+
+  const incidents: IncidentStore = new IncidentStore({
+    dronePosition: (droneId) => watcher.positionOf(droneId),
+    onLive: (incidentId, message, presentIds) => {
+      for (const id of presentIds) sendTo(incidentId, id, message);
+    },
     // Everyone still inside gets the event on their own topic, filtered for them; someone who left is cut off.
     onEvent: (incidentId, event, presentIds) => {
       // BUG dm_leak: one person who was not addressed is also sent the private message.
@@ -49,19 +60,28 @@ export function createApp(opts: AppOptions) {
           ? presentIds.find((id) => !canReadMessage(event.payload.message, id))
           : undefined;
       for (const id of presentIds) {
-        const forThem = id === extra ? event : eventFor(event, id);
-        hub.sendPrivate(participantTopic(opts.orgId, incidentId, id), { kind: 'event', event: forThem });
+        sendTo(incidentId, id, { kind: 'event', event: id === extra ? event : eventFor(event, id) });
       }
       if (event.type === 'participant_left') {
         hub.closePrivate(participantTopic(opts.orgId, incidentId, event.payload.participantId));
       }
+      // The end cuts off live access.
+      if (event.type === 'incident_ended' && !bug('ended_still_open')) {
+        for (const id of presentIds) hub.closePrivate(participantTopic(opts.orgId, incidentId, id));
+      }
     },
   });
 
+  const presence = new PresenceTracker(incidentConfig.disconnectGraceMs, (incidentId, participantId, connected) =>
+    incidents.setPresence(incidentId, participantId, connected),
+  );
+
   // Records in the history when a drone's telemetry stops being current.
-  const watcher = new DroneWatcher(opts.orgId);
   const watching = setInterval(() => incidents.noteDrones(watcher.readings(Date.now())), incidentConfig.watchEveryMs);
-  httpServer.on('close', () => clearInterval(watching));
+  httpServer.on('close', () => {
+    clearInterval(watching);
+    presence.stop();
+  });
   watching.unref();
 
   const openIncidentTopic = (t: string, key: unknown): IncidentMessage => {
@@ -74,6 +94,14 @@ export function createApp(opts: AppOptions) {
 
   const hub = attachSocket(httpServer, {
     openIncidentTopic,
+    onPrivateOpened: (socketId, t) => {
+      const p = parseParticipantTopic(t);
+      if (p) presence.opened(socketId, p.incidentId, p.participantId);
+    },
+    onPrivateClosed: (socketId, t) => {
+      const p = t ? parseParticipantTopic(t) : null;
+      if (!t || p) presence.closed(socketId, p?.incidentId, p?.participantId);
+    },
     onDelivered: (msg) => watcher.observe(msg.topic, msg.payload),
     simSharedSecret: opts.simSharedSecret,
     corsOrigin: opts.corsOrigin,
@@ -110,7 +138,9 @@ export function createApp(opts: AppOptions) {
   app.use(cors({ origin: opts.corsOrigin.includes('*') ? '*' : opts.corsOrigin }));
   app.use(express.json());
   app.use((req, _res, next) => {
-    if (req.method !== 'GET') console.log(`[backend] ${req.method} ${req.path} from ${req.ip} ua=${(req.get('user-agent') ?? '').slice(0, 40)} ref=${req.get('referer') ?? '-'}`);
+    // Invite and review tokens are secrets that sit in the path, so they are left out of the log.
+    const path = req.path.replace(/^\/api\/(invites|review)\/[^/]+/, '/api/$1/…');
+    if (req.method !== 'GET') console.log(`[backend] ${req.method} ${path} from ${req.ip} ua=${(req.get('user-agent') ?? '').slice(0, 40)} ref=${req.get('referer') ?? '-'}`);
     next();
   });
 
@@ -126,6 +156,9 @@ export function createApp(opts: AppOptions) {
   // Lets browsers measure data age on the server's clock instead of their own.
   app.get('/api/time', (_req, res) => res.json({ now: Date.now() }));
 
+  // Read only: the same thresholds the screens and the record use.
+  app.get('/api/config/freshness', (_req, res) => res.json(FRESHNESS_CONFIG));
+
   app.get('/api/devices', async (_req, res) => {
     try {
       const devices = await sim.devices();
@@ -135,9 +168,17 @@ export function createApp(opts: AppOptions) {
     }
   });
 
-  app.use('/api/control', controlRouter(sim, video, faults));
+  app.use(
+    '/api/control',
+    controlRouter(sim, video, faults, (what, droneId = null) => {
+      if (what === 'drone removed' && droneId) watcher.remove(droneId);
+      incidents.noteSystem({ type: 'sim_event', payload: { what, droneId } });
+    }),
+  );
   app.use('/api/incidents', incidentRouter(incidents));
-  app.use('/api/incidents', incidentErrors);
+  app.use('/api/invites', inviteRouter(incidents));
+  app.use('/api/review', reviewRouter(incidents));
+  app.use(['/api/incidents', '/api/invites', '/api/review'], incidentErrors);
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
   app.use('/dashboard', express.static(publicDir));

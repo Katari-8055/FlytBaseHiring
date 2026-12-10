@@ -1,50 +1,61 @@
-/** The "Add pin" button and the small form that follows a map click. */
+/** The buttons for marking the map, and the small form that follows. */
 import { useState, type FormEvent } from 'react';
 import { INCIDENT_LIMITS, PIN_CATEGORIES } from '@cockpit/protocol';
 import type { PinCategory } from '@cockpit/protocol';
-import { useIncidentStore, type PinDraft } from '../incident/incident.store';
+import { useIncidentStore, type Draft, type DrawMode } from '../incident/incident.store';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
 
-function PinForm({ draft }: { draft: PinDraft }) {
-  const savePin = useIncidentStore((s) => s.savePin);
-  const cancelPin = useIncidentStore((s) => s.cancelPin);
+function DraftForm({ draft }: { draft: Draft }) {
+  const saveDraft = useIncidentStore((s) => s.saveDraft);
+  const cancelDraft = useIncidentStore((s) => s.cancelDraft);
   const drones = useTelemetryStore((s) => s.devices).filter((d) => d.type === 'drone');
   const [note, setNote] = useState(draft.note);
   const [category, setCategory] = useState(draft.category ?? '');
   const [droneId, setDroneId] = useState(draft.droneId ?? '');
   const locked = draft.status !== 'editing';
+  const pin = draft.type === 'pin';
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void savePin({ note, category: (category || null) as PinCategory | null, droneId: droneId || null });
+    void saveDraft({ note, category: (category || null) as PinCategory | null, droneId: droneId || null });
   };
 
+  const title =
+    draft.type === 'pin'
+      ? `New pin at ${draft.lat.toFixed(5)}, ${draft.lon.toFixed(5)}`
+      : `${draft.replacesId ? 'New boundary' : 'New area'} (${draft.area.shape === 'circle' ? `circle, ${draft.area.radiusM} m` : `${draft.area.points.length} points`})`;
+
   return (
-    <form className="pin-form" onSubmit={submit} data-testid={TESTIDS.pinForm} data-state={draft.status} data-pin-id={draft.id}>
-      <div className="muted">
-        New pin at {draft.lat.toFixed(5)}, {draft.lon.toFixed(5)}
-      </div>
+    <form
+      className="pin-form"
+      onSubmit={submit}
+      data-testid={pin ? TESTIDS.pinForm : TESTIDS.areaForm}
+      data-state={draft.status}
+    >
+      <div className="muted">{title}</div>
       <input
         className="field"
         autoFocus
-        aria-label="Pin note"
-        placeholder="Short note"
-        data-testid={TESTIDS.pinNote}
+        aria-label={pin ? 'Pin note' : 'Area label'}
+        placeholder={pin ? 'Short note, for example: tank 3' : 'For example: nobody past this line'}
+        data-testid={pin ? TESTIDS.pinNote : TESTIDS.areaLabel}
         maxLength={INCIDENT_LIMITS.pinNote}
         value={note}
         disabled={locked}
         onChange={(e) => setNote(e.target.value)}
       />
       <div className="incident-row">
-        <select className="field" aria-label="Category" data-testid={TESTIDS.pinCategory} value={category} disabled={locked} onChange={(e) => setCategory(e.target.value)}>
-          <option value="">No category</option>
-          {PIN_CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+        {pin && (
+          <select className="field" aria-label="Category" data-testid={TESTIDS.pinCategory} value={category} disabled={locked} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">No category</option>
+            {PIN_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        )}
         <select className="field" aria-label="Drone" data-testid={TESTIDS.pinDrone} value={droneId} disabled={locked} onChange={(e) => setDroneId(e.target.value)}>
           <option value="">No drone</option>
           {drones.map((d) => (
@@ -60,39 +71,70 @@ function PinForm({ draft }: { draft: PinDraft }) {
         </p>
       )}
       <div className="incident-row">
-        <button type="button" className="btn btn-small" data-testid={TESTIDS.pinCancel} onClick={cancelPin}>
+        <button type="button" className="btn btn-small" data-testid={TESTIDS.pinCancel} onClick={cancelDraft}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-small btn-primary" data-testid={TESTIDS.pinSave} disabled={draft.status === 'sending' || !note.trim()}>
-          {draft.status === 'sending' ? 'Saving…' : draft.status === 'failed' ? 'Retry' : 'Save pin'}
+        <button type="submit" className="btn btn-small btn-primary" data-testid={pin ? TESTIDS.pinSave : TESTIDS.areaSave} disabled={draft.status === 'sending' || !note.trim()}>
+          {draft.status === 'sending' ? 'Saving…' : draft.status === 'failed' ? 'Retry' : 'Share'}
         </button>
       </div>
     </form>
   );
 }
 
+function hint(mode: DrawMode): string {
+  if (mode.kind === 'pin') return 'Tap the map to place the pin';
+  if (mode.kind === 'incident') return 'Tap the map where the incident is';
+  if (mode.shape === 'circle') return mode.points.length ? 'Tap the edge of the circle' : 'Tap the centre of the circle';
+  return `Tap the corners (${mode.points.length} so far)`;
+}
+
 export function PinTools() {
   const incident = useIncidentStore((s) => s.incident);
-  const placing = useIncidentStore((s) => s.placingPin);
-  const draft = useIncidentStore((s) => s.pinDraft);
-  const setPlacingPin = useIncidentStore((s) => s.setPlacingPin);
+  const mode = useIncidentStore((s) => s.mode);
+  const draft = useIncidentStore((s) => s.draft);
+  const { setMode, finishPolygon, cancelDraft } = useIncidentStore.getState();
   if (incident?.status !== 'active') return null;
 
+  if (draft) {
+    return (
+      <div className="pin-tools">
+        <DraftForm key={draft.id} draft={draft} />
+      </div>
+    );
+  }
+  if (mode) {
+    return (
+      <div className="pin-tools" data-testid={TESTIDS.drawMode} data-mode={mode.kind}>
+        <span className="draw-hint" role="status">
+          {hint(mode)}
+        </span>
+        {mode.kind === 'area' && mode.shape === 'polygon' && (
+          <button type="button" className="btn btn-small btn-primary" data-testid={TESTIDS.areaFinish} disabled={mode.points.length < 3} onClick={finishPolygon}>
+            Finish area
+          </button>
+        )}
+        <button type="button" className="btn btn-small pin-button" data-testid={TESTIDS.drawCancel} onClick={cancelDraft}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
+  const area = (shape: 'circle' | 'polygon') => setMode({ kind: 'area', shape, points: [], replacesId: null });
   return (
     <div className="pin-tools">
-      {draft ? (
-        <PinForm key={draft.id} draft={draft} />
-      ) : (
-        <button
-          type="button"
-          className={`btn btn-small ${placing ? 'btn-primary' : 'pin-button'}`}
-          aria-pressed={placing}
-          data-testid={TESTIDS.pinAdd}
-          onClick={() => setPlacingPin(!placing)}
-        >
-          {placing ? 'Click the map to place the pin (cancel)' : 'Add pin'}
-        </button>
-      )}
+      <button type="button" className="btn btn-small pin-button" data-testid={TESTIDS.pinAdd} onClick={() => setMode({ kind: 'pin' })}>
+        Add pin
+      </button>
+      <button type="button" className="btn btn-small pin-button" data-testid={TESTIDS.areaAddCircle} onClick={() => area('circle')}>
+        Circle area
+      </button>
+      <button type="button" className="btn btn-small pin-button" data-testid={TESTIDS.areaAddPolygon} onClick={() => area('polygon')}>
+        Polygon area
+      </button>
+      <button type="button" className="btn btn-small pin-button" data-testid={TESTIDS.incidentLocationSet} onClick={() => setMode({ kind: 'incident' })}>
+        Set incident location
+      </button>
     </div>
   );
 }

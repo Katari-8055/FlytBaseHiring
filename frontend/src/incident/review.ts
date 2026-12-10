@@ -2,11 +2,15 @@
 import { create } from 'zustand';
 import type { IncidentEvent } from '@cockpit/protocol';
 import { bug } from '../bugs';
+import { FRESHNESS_LABEL } from './freshness';
 
-export const useReview = create<{ incidentId: string | null }>(() => ({ incidentId: null }));
+/** Which closed record is open: one this tab owns, or one reached through a review link. */
+export type ReviewSource = { incidentId: string; ownerKey: string } | { token: string };
 
-export const openReview = (incidentId: string) => useReview.setState({ incidentId });
-export const closeReview = () => useReview.setState({ incidentId: null });
+export const useReview = create<{ source: ReviewSource | null }>(() => ({ source: null }));
+
+export const openReview = (source: ReviewSource) => useReview.setState({ source });
+export const closeReview = () => useReview.setState({ source: null });
 
 export interface TimelineEntry {
   id: string;
@@ -55,8 +59,37 @@ export function timeline(events: IncidentEvent[], droneName: (id: string) => str
       }
       case 'drone_freshness': {
         const { droneId, freshness } = e.payload;
-        const change = freshness === 'live' ? 'is LIVE again' : `went ${freshness.toUpperCase()}`;
+        const change = freshness === 'live' ? 'is Live again' : `data is ${FRESHNESS_LABEL[freshness]}`;
         return { what: `${droneName(droneId)} ${change}`, droneId };
+      }
+      case 'drone_flight': {
+        const { droneId, status, previous } = e.payload;
+        return { what: `${droneName(droneId)}: ${previous} → ${status}`, droneId };
+      }
+      case 'drone_alert':
+        return { what: `${droneName(e.payload.droneId)} warning: ${e.payload.message}`, droneId: e.payload.droneId };
+      case 'sim_event': {
+        const { what, droneId } = e.payload;
+        return { what: `simulator: ${what}${droneId ? ` (${droneName(droneId)})` : ''}`, droneId };
+      }
+      case 'participant_presence':
+        return { what: e.payload.presence === 'connected' ? 'connected' : 'lost connection' };
+      case 'participant_location': {
+        const { lat, lon, source } = e.payload.location;
+        return { what: `was at ${lat.toFixed(5)}, ${lon.toFixed(5)}${source === 'simulated' ? ' (simulated)' : ''}` };
+      }
+      case 'incident_location': {
+        const { lat, lon } = e.payload.location;
+        return { what: `set the incident location to ${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+      }
+      case 'area_added': {
+        const z = e.payload.area;
+        const where =
+          z.shape === 'circle'
+            ? `circle of ${z.radiusM} m at ${z.center.lat.toFixed(5)}, ${z.center.lon.toFixed(5)}`
+            : `${z.points.length}-point area`;
+        const verb = z.replacesId ? `replaced an area with version ${z.version}` : 'marked an area';
+        return { what: `${verb} “${z.label}” (${where})${about(z.droneId)}`, droneId: z.droneId };
       }
       default:
         return { what: e.type };

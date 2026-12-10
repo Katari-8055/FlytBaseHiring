@@ -156,6 +156,11 @@ export interface SimSnapshot {
 
 export const DEVICES_TOPIC = 'devices';
 
+/** Retained list of the telemetry attributes a device has ever sent, so unknown ones get subscribed too. */
+export function attributesTopic(orgId: string, deviceId: string): string {
+  return `${orgId}/${deviceId}/meta/attributes`;
+}
+
 export interface AddDroneRequest {
   name?: string;
   latitude?: number;
@@ -219,10 +224,77 @@ export interface ActiveFault {
 }
 
 // ---------------------------------------------------------------------------
+// Freshness: every piece of live information is in exactly one of these states.
+// ---------------------------------------------------------------------------
+
+export type Freshness = 'live' | 'delayed' | 'stale' | 'disconnected' | 'unavailable';
+
+export interface FreshnessLimits {
+  liveMaxMs: number;
+  delayedMaxMs: number;
+  staleMaxMs: number;
+}
+
+export interface FreshnessConfig {
+  drone: FreshnessLimits;
+  video: FreshnessLimits;
+  participant: FreshnessLimits;
+  tickMs: number;
+  locationSendMs: number;
+}
+
+export { FRESHNESS_CONFIG } from './freshness-config.js';
+
+/**
+ * `ageMs` null = this source never gave anything (unavailable).
+ * `connected` false = the source or the viewer has lost connection.
+ */
+export function freshnessFromAge(ageMs: number | null, limits: FreshnessLimits, connected = true): Freshness {
+  if (!connected) return 'disconnected';
+  if (ageMs === null) return 'unavailable';
+  if (ageMs <= limits.liveMaxMs) return 'live';
+  if (ageMs <= limits.delayedMaxMs) return 'delayed';
+  if (ageMs <= limits.staleMaxMs) return 'stale';
+  return 'disconnected';
+}
+
+// ---------------------------------------------------------------------------
 // Incidents
 // ---------------------------------------------------------------------------
 
 export type IncidentStatus = 'active' | 'ended';
+
+export const ROLES = ['owner', 'drone_operator', 'field', 'remote', 'reviewer'] as const;
+export type Role = (typeof ROLES)[number];
+export const ROLE_LABELS: Record<Role, string> = {
+  owner: 'Incident owner',
+  drone_operator: 'Drone operator',
+  field: 'Field participant',
+  remote: 'Remote participant',
+  reviewer: 'Reviewer',
+};
+
+export type Presence = 'connected' | 'disconnected' | 'left';
+
+export interface GeoPoint {
+  lat: number;
+  lon: number;
+}
+
+export interface ParticipantLocation extends GeoPoint {
+  accuracy: number | null;
+  /** 'simulated' when the browser gives no real position. */
+  source: 'device' | 'simulated';
+  /** Server time of the last update. */
+  at: string;
+  /** Server time of the last update that moved more than a few metres. */
+  movedAt: string;
+}
+
+export interface IncidentLocation extends GeoPoint {
+  setByName: string;
+  at: string;
+}
 
 export interface Incident {
   id: string;
@@ -232,14 +304,20 @@ export interface Incident {
   createdAt: string;
   endedAt: string | null;
   createdByName: string;
+  location: IncidentLocation | null;
 }
 
-/** What everyone may know about a person. The secret key and clientId are never in here. */
+/** What members may know about a person. Secret keys are never in here. */
 export interface Participant {
   id: string;
   name: string;
+  role: Role;
   joinedAt: string;
   leftAt: string | null;
+  presence: Presence;
+  /** When presence last changed. */
+  presenceAt: string;
+  location: ParticipantLocation | null;
 }
 
 export const INCIDENT_LIMITS = {
@@ -247,27 +325,49 @@ export const INCIDENT_LIMITS = {
   name: 40,
   pinNote: 80,
   messageText: 500,
+  areaPoints: 20,
+  areaRadiusM: 5000,
 };
-
-/** Telemetry this old or younger is live; up to staleMaxMs it is stale; older is lost. */
-export const FRESHNESS_LIMITS = { liveMaxMs: 3000, staleMaxMs: 10000 };
-export type DroneFreshness = 'live' | 'stale' | 'lost';
 
 export const PIN_CATEGORIES = ['hazard', 'casualty', 'access', 'info'] as const;
 export type PinCategory = (typeof PIN_CATEGORIES)[number];
 
-export interface Pin {
+/** What something shared referred to at the moment it was shared (FR-4.4). */
+export interface SharedContext {
+  incidentLocation: GeoPoint | null;
+  authorLocation: GeoPoint | null;
+  dronePosition: GeoPoint | null;
+}
+
+interface Shared {
   /** Chosen by the client; also the idempotency key. */
   id: string;
-  lat: number;
-  lon: number;
-  note: string;
-  category: PinCategory | null;
   droneId: string | null;
   createdBy: string;
   createdByName: string;
   createdAt: string;
+  context: SharedContext;
 }
+
+export interface Pin extends Shared, GeoPoint {
+  note: string;
+  category: PinCategory | null;
+}
+
+export type AreaShape =
+  | { shape: 'circle'; center: GeoPoint; radiusM: number }
+  | { shape: 'polygon'; points: GeoPoint[] };
+
+export type AreaStatus = 'current' | 'replaced';
+
+export type Area = Shared &
+  AreaShape & {
+    label: string;
+    version: number;
+    replacesId: string | null;
+    replacedById: string | null;
+    status: AreaStatus;
+  };
 
 export interface ChatMessage {
   /** Chosen by the client; also the idempotency key. */
@@ -279,24 +379,52 @@ export interface ChatMessage {
   text: string;
   droneId: string | null;
   at: string;
+  context: SharedContext;
 }
 
-export interface CreatePinRequest {
+interface IncidentEventBase {
   id: string;
-  lat: number;
-  lon: number;
-  note: string;
-  category?: PinCategory;
-  droneId?: string;
-  participantId: string;
+  /** Per incident: starts at 1, increases by 1. */
+  seq: number;
+  /** Participant id, or null when the actor is not a participant. */
+  actorId: string | null;
+  actorName: string;
+  /** ISO time. */
+  at: string;
 }
 
-export interface SendMessageRequest {
-  id: string;
-  from: string;
-  to: 'everyone' | string[];
-  text: string;
-  droneId?: string;
+export type IncidentEventBody =
+  | { type: 'incident_started'; payload: { title: string } }
+  | { type: 'incident_ended'; payload: { endedAt: string } }
+  | { type: 'incident_location'; payload: { location: IncidentLocation } }
+  | { type: 'participant_joined'; payload: { participant: Participant } }
+  | { type: 'participant_left'; payload: { participantId: string } }
+  | { type: 'participant_presence'; payload: { participantId: string; presence: Presence } }
+  | { type: 'participant_location'; payload: { participantId: string; location: ParticipantLocation } }
+  | { type: 'pin_added'; payload: { pin: Pin } }
+  | { type: 'area_added'; payload: { area: Area } }
+  | { type: 'message_sent'; payload: { message: ChatMessage } }
+  /** Recorded by the backend when the age of a drone's telemetry crosses a limit. */
+  | { type: 'drone_freshness'; payload: { droneId: string; freshness: Freshness; lastDataAt: string } }
+  | { type: 'drone_flight'; payload: { droneId: string; status: string; previous: string } }
+  | { type: 'drone_alert'; payload: { droneId: string; level: string; code: string; message: string } }
+  /** Something done to the simulation: fault injected or cleared, drone added, video switched. */
+  | { type: 'sim_event'; payload: { what: string; droneId: string | null } }
+  /** Stands in for an event this participant may not see, so their seq has no gaps. */
+  | { type: 'hidden'; payload: Record<string, never> };
+
+export type IncidentEvent = IncidentEventBase & IncidentEventBody;
+
+export interface IncidentSnapshot {
+  incident: Incident;
+  /** Includes people who left (presence 'left'). */
+  participants: Participant[];
+  events: IncidentEvent[];
+  pins: Pin[];
+  areas: Area[];
+  /** Only the messages the viewer may read. */
+  messages: ChatMessage[];
+  lastSeq: number;
 }
 
 /** GET /api/incidents/:id/events?afterSeq=N */
@@ -306,78 +434,85 @@ export interface IncidentEventsResponse {
   lastSeq: number;
 }
 
-interface IncidentEventBase {
-  id: string;
-  /** Per incident: starts at 1, increases by 1. */
-  seq: number;
-  /** Participant id, or null when the actor is not a participant (starting an incident). */
-  actorId: string | null;
-  actorName: string;
-  /** ISO time. */
-  at: string;
-}
-
-export type IncidentEventBody =
-  | { type: 'incident_started'; payload: { title: string } }
-  | { type: 'participant_joined'; payload: { participant: Participant } }
-  | { type: 'participant_left'; payload: { participantId: string } }
-  | { type: 'incident_ended'; payload: { endedAt: string } }
-  | { type: 'pin_added'; payload: { pin: Pin } }
-  | { type: 'message_sent'; payload: { message: ChatMessage } }
-  /** Recorded by the backend when the age of a drone's telemetry crosses a limit. */
-  | { type: 'drone_freshness'; payload: { droneId: string; freshness: DroneFreshness; lastDataAt: string } }
-  /** Stands in for an event this participant may not see, so their seq has no gaps. */
-  | { type: 'hidden'; payload: Record<string, never> };
-
-export type IncidentEvent = IncidentEventBase & IncidentEventBody;
-
-export interface IncidentSnapshot {
-  incident: Incident;
-  /** Includes people who left (leftAt set). */
-  participants: Participant[];
-  events: IncidentEvent[];
-  pins: Pin[];
-  /** Only the messages the viewer may read. */
-  messages: ChatMessage[];
-  lastSeq: number;
-}
-
-export interface IncidentSummary extends Incident {
-  participantCount: number;
-}
-
-export type IncidentRefusal = 'unknown_incident' | 'bad_key';
+export type IncidentRefusal = 'unknown_incident' | 'bad_key' | 'ended';
 
 /** What the server sends on a participant's private topic. */
 export type IncidentMessage =
   | { kind: 'snapshot'; snapshot: IncidentSnapshot }
   | { kind: 'event'; event: IncidentEvent }
+  /** Frequent position updates; not part of the numbered record. */
+  | { kind: 'location'; participantId: string; location: ParticipantLocation }
   | { kind: 'refused'; reason: IncidentRefusal };
+
+// Requests and responses
 
 export interface CreateIncidentRequest {
   title: string;
   createdByName: string;
-  idempotencyKey?: string;
+  idempotencyKey: string;
+}
+
+export interface CreateIncidentResponse {
+  incident: Incident;
+  /** Secret: only the owner may end the incident and read its record. */
+  ownerKey: string;
+  /** Goes into the invite link /join/<token>. */
+  inviteToken: string;
+}
+
+export interface InviteInfo {
+  incident: { id: string; title: string };
 }
 
 export interface JoinIncidentRequest {
   name: string;
+  role: Role;
   /** One per browser tab. Secret: it can fetch back this participant's key. */
   clientId: string;
   idempotencyKey: string;
 }
 
 export interface JoinIncidentResponse {
+  incidentId: string;
   participant: Participant;
   /** Secret. Proves who is acting; sent in PARTICIPANT_KEY_HEADER and in Subscribe. */
   key: string;
 }
 
-export interface ParticipantActionRequest {
+export interface CreatePinRequest {
+  id: string;
   participantId: string;
+  lat: number;
+  lon: number;
+  note: string;
+  category?: PinCategory;
+  droneId?: string;
+}
+
+export type CreateAreaRequest = AreaShape & {
+  id: string;
+  participantId: string;
+  label: string;
+  droneId?: string;
+  replacesId?: string;
+};
+
+export interface SendMessageRequest {
+  id: string;
+  from: string;
+  to: 'everyone' | string[];
+  text: string;
+  droneId?: string;
+}
+
+export interface LocationRequest extends GeoPoint {
+  participantId: string;
+  accuracy?: number;
+  source?: 'device' | 'simulated';
 }
 
 export const PARTICIPANT_KEY_HEADER = 'x-participant-key';
+export const OWNER_KEY_HEADER = 'x-owner-key';
 
 export interface SubscribeMessage {
   topic: string;
@@ -400,6 +535,14 @@ export function parseParticipantTopic(t: string): { orgId: string; incidentId: s
   return { orgId: parts[0], incidentId: parts[2], participantId: parts[4] };
 }
 
+/** Distance in metres between two points (good enough for a few kilometres). */
+export function metresBetween(a: GeoPoint, b: GeoPoint): number {
+  const toRad = Math.PI / 180;
+  const x = (b.lon - a.lon) * toRad * Math.cos(((a.lat + b.lat) / 2) * toRad);
+  const y = (b.lat - a.lat) * toRad;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
+
 /** Switchable test defects (BUGS="a,b"). None are on by default. */
 export type BugName =
   | 'double_join'
@@ -412,5 +555,9 @@ export type BugName =
   | 'reconnect_dupes'
   | 'history_order'
   | 'dm_leak'
-  | 'ended_mutation'
-  | 'history_missing';
+  | 'ended_still_open'
+  | 'record_editable'
+  | 'history_missing'
+  | 'old_area_current'
+  | 'ghost_presence'
+  | 'non_owner_end';

@@ -10,7 +10,9 @@ import { MessageList, participantName } from './MessageList';
 function Chat() {
   const { session, incident, participants, messages, outbox, sendMessage, retryMessage } = useIncidentStore();
   const drones = useTelemetryStore((s) => s.devices).filter((d) => d.type === 'drone');
-  const [open, setOpen] = useState(() => window.innerWidth > incidentUiConfig.chatClosedBelowPx);
+  const [open, setOpen] = useState(
+    () => window.innerWidth > incidentUiConfig.chatClosedBelowPx || window.innerWidth <= incidentUiConfig.phoneMaxPx,
+  );
   const [text, setText] = useState('');
   const [draftId, setDraftId] = useState(newId);
   const [droneId, setDroneId] = useState('');
@@ -20,6 +22,7 @@ function Chat() {
 
   const ended = incident.status === 'ended';
   const others = participants.filter((p) => p.id !== session.participantId && (!p.leftAt || recipients.includes(p.id)));
+  const isPrivate = recipients.length > 0;
   const toText = recipients.length === 0 ? 'Everyone' : `${recipients.map((id) => participantName(participants, id)).join(', ')} (private)`;
 
   const submit = (e: FormEvent) => {
@@ -45,11 +48,11 @@ function Chat() {
             <div>
               <MessageList messages={messages} participants={participants} selfId={session.participantId} testId={TESTIDS.chatList} />
               {outbox.map((o) => (
-                <div key={o.id} className="message message-pending" data-testid={TESTIDS.chatPending} data-message-id={o.id} data-state={o.status}>
+                <div key={o.id} className="message message-pending" data-testid={TESTIDS.chatPending} data-message-id={o.id} data-state={o.status} data-delivery={o.status === 'failed' ? 'failed' : 'sending'}>
                   <div className="message-meta">
                     <strong>You</strong>
                     <span className={o.status === 'failed' ? 'incident-error' : 'muted'}>
-                      {o.status === 'failed' ? `failed: ${o.error}` : `${o.status}…`}
+                      {o.status === 'failed' ? `failed: ${o.error}` : 'sending…'}
                     </span>
                     {o.status === 'failed' && !ended && (
                       <button type="button" className="btn btn-small" data-testid={TESTIDS.chatRetry} onClick={() => void retryMessage(o.id)}>
@@ -87,6 +90,7 @@ function Chat() {
                 ))}
                 {others.length === 0 && <span className="muted">Nobody else is here</span>}
               </details>
+              {isPrivate && <span className="muted">Private now. It is part of the record the owner can read after the end.</span>}
               <select className="field" aria-label="Tag a drone" data-testid={TESTIDS.chatDrone} value={droneId} onChange={(e) => setDroneId(e.target.value)}>
                 <option value="">No drone tag</option>
                 {drones.map((d) => (

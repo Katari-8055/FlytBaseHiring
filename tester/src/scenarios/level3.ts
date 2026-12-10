@@ -260,6 +260,9 @@ export const level3: Scenario[] = [
     run: async (t) => {
       const { users, ravi } = await t.room(['Priya']);
       const drone = t.feed.drones.at(-1)!;
+      for (const u of users) {
+        await t.eventually(`${u.name} starts with every drone Live`, async () => droneLabels(await u.screen()), (l) => l.length > 0 && l.every((x) => x.label === 'live'), 'all live', limits.settleMs);
+      }
       t.step(`Drop only ${drone.name}’s telemetry`);
       const started = Date.now();
       await faults.inject('socket-drop', { deviceId: drone.id, value: 100 });

@@ -24,4 +24,4 @@ If you are asked to "continue", resume from the first unchecked item.
   - [x] 5.4 phone polish and slow network
   - [x] 5.5 share what you see (note, photo)
   - [x] 5.6 newcomer summary
-- [ ] Stage 6: handover (WALKTHROUGH, notes, RUN)
+- [x] Stage 6: handover (WALKTHROUGH, notes, RUN). Final 22-bug run stopped early, see matrix-results.md

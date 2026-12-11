@@ -2,6 +2,18 @@
 
 Run by `tester/run-matrix.mjs` on 2026-12-11T01:26 UTC. The tester is told nothing about the flags.
 
+## Final run with all 22 bugs: stopped early
+
+The table below is the first run (the 16 original bugs). A second run with 38 scenarios and all 22 bugs was stopped
+before it finished, to save time.
+
+- Nothing on: HEALTHY, 38 of 38 passed.
+- Caught again (11): double_join, early_success, wrong_drone_data, video_mismatch, frozen_live, stale_looks_live,
+  pin_twice, reconnect_dupes, history_order, dm_leak, ended_still_open.
+- **Not proven by a matrix run (6):** receipt_early, request_stuck, warning_hidden, slow_keeps_video, photo_dropped,
+  summary_outdated. Their scenarios pass with no bug on, but have not been run with these bugs on. The "caught by"
+  column for them in WALKTHROUGH.md is what we expect, not what we measured.
+
 | bug | level | requirement | caught? | which scenario caught it (first failed check) | evidence | inconclusive | seconds | false alarms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | double_join | 1 | FR-1.3 | yes | L1-02: there is exactly one Priya on screen<br>L1-03: Priya is not listed twice | tester/results/matrix-2026-12-10T22-31-06-758Z/run-01/L1-02/attempt-2 | - | 645 | none |

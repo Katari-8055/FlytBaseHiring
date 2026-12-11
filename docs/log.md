@@ -213,3 +213,10 @@
   the healthy app.
 - **Failed, then fixed (tester):** after a delay fault, old messages overtake new ones for a few seconds; the tester took
   the last to arrive as the newest. It now goes by the time written in the data, as the app does.
+
+## Stage 6: handover
+
+- What: walkthrough, notes, run guide, final matrix run.
+- Why: handover.
+- Tested: nothing on was HEALTHY (38/38); 11 bugs caught in the final run before it was stopped to save time.
+- Not tested: the 6 extra bugs with their flag on.

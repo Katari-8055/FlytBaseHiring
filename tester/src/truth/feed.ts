@@ -28,7 +28,7 @@ export class Feed {
     const before = Date.now();
     const { now } = await get<{ now: number }>('/api/time');
     this.offset = now - (before + Date.now()) / 2;
-    this.devices = (await get<{ devices: Device[] }>('/api/devices')).devices;
+    this.devices = await this.waitForDevices();
     this.socket = io(config.api, { auth: { 'org-id': config.orgId }, transports: ['websocket'] });
     this.socket.on('connect', () => this.subscribeAll());
     // socket.io does not come back by itself after the server cuts or refuses a socket.
@@ -40,6 +40,17 @@ export class Feed {
       if (list.length > 60) list.shift();
       this.history.set(topic, list);
     });
+  }
+
+  /** Just after a restart the backend has no device list yet, until the simulator has connected. */
+  private async waitForDevices(): Promise<Device[]> {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const devices = await get<{ devices?: Device[] }>('/api/devices').then((r) => r.devices, () => undefined);
+      if (devices?.length) return devices;
+      if (Date.now() > deadline) throw new Error('The app has no devices after 60 s: is the simulator connected?');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
   }
 
   private subscribeAll(): void {

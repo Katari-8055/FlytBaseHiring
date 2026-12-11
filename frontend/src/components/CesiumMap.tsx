@@ -3,8 +3,15 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { DeviceInfo } from '@cockpit/protocol';
 import { config, type MapTerrain, type MapTiles } from '../config';
+import { useClock } from '../incident/clock';
+import { droneForClick, readPosition, sourceTime } from '../incident/droneView';
+import { FRESHNESS_LABEL, agoText, liveness, type Freshness } from '../incident/freshness';
+import { freshnessConfig } from '../incident/freshness.config';
+import { useIncidentStore } from '../incident/incident.store';
 import { useTelemetryStore, type TelemetryState } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
+import { writeMirror, type MirrorItem } from './map-mirror';
+import { drawn, isShared, syncShared } from './map-shared';
 
 const HOME_FLY_HEIGHT_M = 1500;
 const PAN_MIN_HEIGHT_M = 400;
@@ -14,16 +21,34 @@ const COLOR_TRACK = Cesium.Color.fromCssColorString('#6D8AD3');
 
 /* Cockpit map assets (apps/cockpit/public/assets), copied into public/assets. */
 const DOCK_ICON = {
-  onlineSelected: 'assets/docks/online-selected-dock.svg',
-  onlineUnselected: 'assets/docks/online-unselected-dock.svg',
-  offlineSelected: 'assets/docks/offline-selected-dock.svg',
-  offlineUnselected: 'assets/docks/offline-unselected-dock.svg',
+  onlineSelected: '/assets/docks/online-selected-dock.svg',
+  onlineUnselected: '/assets/docks/online-unselected-dock.svg',
+  offlineSelected: '/assets/docks/offline-selected-dock.svg',
+  offlineUnselected: '/assets/docks/offline-unselected-dock.svg',
 };
-const DRONE_MODEL = { selected: 'assets/models/drone-model.glb', unselected: 'assets/models/unSelected-drone.glb' };
+const DRONE_MODEL = { selected: '/assets/models/drone-model.glb', unselected: '/assets/models/unSelected-drone.glb' };
 /* DEFAULT_DRONE_MODEL_STYLE in libs/shared/map devices-entities-sytles.ts */
 const DRONE_MODEL_STYLE = { minimumPixelSize: 86, maximumScale: 300, scale: 1.0 };
 const DOCK_SCALE_BY_DISTANCE = new Cesium.NearFarScalar(500, 0.9, 8000, 0.4);
+/* How a drone is drawn when its position is not live: tinted, faded and labelled. */
+const css = (c: string) => Cesium.Color.fromCssColorString(c);
+const DRONE_TINT: Record<Freshness, { color: Cesium.Color; amount: number }> = {
+  live: { color: Cesium.Color.WHITE, amount: 0 },
+  delayed: { color: css('#fdb022'), amount: 0.5 },
+  stale: { color: css('#f16722').withAlpha(0.75), amount: 0.8 },
+  disconnected: { color: Cesium.Color.GRAY.withAlpha(0.45), amount: 0.9 },
+  unavailable: { color: Cesium.Color.GRAY.withAlpha(0.3), amount: 1 },
+};
+/* Label text and background: not-live drones get a solid warning chip. */
+const LABEL_STYLE: Record<Freshness, { text: Cesium.Color; background: Cesium.Color }> = {
+  live: { text: Cesium.Color.WHITE, background: css('#496dc8') },
+  delayed: { text: Cesium.Color.BLACK, background: css('#fdb022') },
+  stale: { text: Cesium.Color.BLACK, background: css('#f16722') },
+  disconnected: { text: Cesium.Color.WHITE, background: css('#c62f24') },
+  unavailable: { text: Cesium.Color.WHITE, background: css('#6a6a6e') },
+};
 const STALE_AFTER_MS = 5000;
+const REDRAW_EVERY_MS = 250;
 /* Height reference: dotted drop line to the ground plus a height label beside the device. */
 const HEIGHT_LINE_MATERIAL = new Cesium.PolylineDashMaterialProperty({
   color: Cesium.Color.WHITE.withAlpha(0.8),
@@ -189,7 +214,7 @@ function panToDevice(viewer: Cesium.Viewer, state: TelemetryState, lastSeq: { cu
   if (!req || req.seq === lastSeq.current) return;
   lastSeq.current = req.seq;
   const dd = state.data[req.deviceId];
-  const pos = dd?.global_position?.position;
+  const pos = readPosition(dd?.global_position);
   const dock = dd?.dock?.dock_location;
   const target = pos
     ? { lon: pos.longitude, lat: pos.latitude }
@@ -206,6 +231,16 @@ function panToDevice(viewer: Cesium.Viewer, state: TelemetryState, lastSeq: { cu
   });
 }
 
+/** Where on the ground a click landed. */
+function groundAt(viewer: Cesium.Viewer, at: Cesium.Cartesian2): { lat: number; lon: number } | null {
+  const ray = viewer.camera.getPickRay(at);
+  const point =
+    (ray && viewer.scene.globe.pick(ray, viewer.scene)) ?? viewer.camera.pickEllipsoid(at, viewer.scene.globe.ellipsoid);
+  if (!point) return null;
+  const geo = Cesium.Cartographic.fromCartesian(point);
+  return { lat: Cesium.Math.toDegrees(geo.latitude), lon: Cesium.Math.toDegrees(geo.longitude) };
+}
+
 function syncEntities(
   viewer: Cesium.Viewer,
   state: TelemetryState,
@@ -213,6 +248,8 @@ function syncEntities(
   ground: Map<string, number>,
 ): void {
   const byId = new Map<string, DeviceInfo>(state.devices.map((d) => [d.id, d]));
+  const { now, status: socketStatus } = useClock.getState();
+  const connected = socketStatus === 'connected';
 
   for (const device of state.devices) {
     const dd = state.data[device.id];
@@ -227,8 +264,9 @@ function syncEntities(
         Cesium.Cartesian3.fromDegrees(loc.longitude, loc.latitude, dockGround),
       );
       syncHeightReference(viewer, device.id, loc.longitude, loc.latitude, dockGround, dockGround, `${formatHeight(loc.altitude)} ASL`);
-      const online = Date.now() - (dd?.heartbeat?.device_heartbeat_timestamp ?? 0) < STALE_AFTER_MS;
+      const online = connected && now - (dd?.heartbeat?.device_heartbeat_timestamp ?? 0) < STALE_AFTER_MS;
       const dockSelected = byId.get(device.droneId ?? '')?.id === state.selectedDeviceId;
+      drawn.set(entity, { kind: 'dock', freshness: null, selected: dockSelected, status: null });
       if (!entity.billboard) {
         entity.billboard = new Cesium.BillboardGraphics({
           width: 44,
@@ -260,21 +298,36 @@ function syncEntities(
       continue;
     }
 
-    const pos = dd?.global_position?.position;
-    if (!pos) continue;
+    const pos = readPosition(dd?.global_position);
+    if (!pos) {
+      // No usable position: show nothing rather than an old marker that looks current.
+      viewer.entities.removeById(device.id);
+      viewer.entities.removeById(heightLineId(device.id));
+      viewer.entities.removeById(heightLabelId(device.id));
+      continue;
+    }
     const selected = state.selectedDeviceId === device.id;
     const status = dd?.flight_status?.flight_status ?? '';
-    const heading = dd?.attitude?.yaw ?? 0;
+    const yaw = dd?.attitude?.yaw;
+    const heading = typeof yaw === 'number' ? yaw : 0;
+    const height = pos.height ?? 0;
+    const elevation = pos.elevation ?? height;
+    const reportedAt = sourceTime('global_position', dd?.global_position) ?? state.arrivedAt[device.id]?.global_position;
+    const age = reportedAt === undefined ? null : Math.max(0, now - reportedAt);
+    const freshness = liveness(age, freshnessConfig.drone, connected);
     // Heights are drawn relative to the ground at the take-off point: take-off ASL maps to that ground.
     const home = dd?.global_position?.home_position;
-    const homeGround = home ? groundHeight(viewer, ground, `home:${device.id}`, home.longitude, home.latitude) : 0;
-    const offset = homeGround - (pos.elevation - pos.height);
-    const droneH = pos.elevation + offset;
+    const homeGround =
+      typeof home?.longitude === 'number' && typeof home.latitude === 'number'
+        ? groundHeight(viewer, ground, `home:${device.id}`, home.longitude, home.latitude)
+        : 0;
+    const offset = homeGround - (elevation - height);
+    const droneH = elevation + offset;
     const groundBelow = groundHeight(viewer, ground, `below:${device.id}`, pos.longitude, pos.latitude);
     const entity = viewer.entities.getOrCreateEntity(device.id);
     entity.position = new Cesium.ConstantPositionProperty(Cesium.Cartesian3.fromDegrees(pos.longitude, pos.latitude, droneH));
     entity.orientation = new Cesium.ConstantProperty(droneOrientation(pos.longitude, pos.latitude, droneH, heading));
-    syncHeightReference(viewer, device.id, pos.longitude, pos.latitude, droneH, groundBelow, formatHeight(pos.height));
+    syncHeightReference(viewer, device.id, pos.longitude, pos.latitude, droneH, groundBelow, formatHeight(height));
     if (!entity.model) {
       entity.model = new Cesium.ModelGraphics({
         scale: DRONE_MODEL_STYLE.scale,
@@ -294,7 +347,19 @@ function syncEntities(
       });
     }
     entity.model!.uri = new Cesium.ConstantProperty(selected ? DRONE_MODEL.selected : DRONE_MODEL.unselected);
-    entity.label!.text = new Cesium.ConstantProperty(`${device.name} ${status}`.trim());
+    const text =
+      freshness === 'live'
+        ? `${device.name} ${status}`.trim()
+        : `${device.name} · ${FRESHNESS_LABEL[freshness].toUpperCase()} · ${agoText(age)}`;
+    entity.label!.text = new Cesium.ConstantProperty(selected ? `▶ ${text}` : text);
+    entity.label!.fillColor = new Cesium.ConstantProperty(LABEL_STYLE[freshness].text);
+    entity.label!.style = new Cesium.ConstantProperty(Cesium.LabelStyle.FILL);
+    entity.label!.showBackground = new Cesium.ConstantProperty(selected || freshness !== 'live');
+    entity.label!.backgroundColor = new Cesium.ConstantProperty(LABEL_STYLE[freshness].background);
+    entity.model!.color = new Cesium.ConstantProperty(DRONE_TINT[freshness].color);
+    entity.model!.colorBlendMode = new Cesium.ConstantProperty(Cesium.ColorBlendMode.MIX);
+    entity.model!.colorBlendAmount = new Cesium.ConstantProperty(DRONE_TINT[freshness].amount);
+    drawn.set(entity, { kind: 'drone', freshness, selected, status: null });
 
     const track = state.track[device.id];
     if (track && track.length >= 2) {
@@ -308,10 +373,33 @@ function syncEntities(
   }
 
   for (const entity of viewer.entities.values.slice()) {
-    if (!byId.has(ownerId(String(entity.id)))) viewer.entities.remove(entity);
+    const id = String(entity.id);
+    if (!isShared(id) && !byId.has(ownerId(id))) viewer.entities.remove(entity);
   }
+  syncShared(viewer);
 
   viewer.scene.requestRender();
+}
+
+/** Read the drawn markers back from the map. */
+function readMarkers(viewer: Cesium.Viewer): MirrorItem[] {
+  const items: MirrorItem[] = [];
+  for (const entity of viewer.entities.values) {
+    const mark = drawn.get(entity);
+    const world = entity.position?.getValue(viewer.clock.currentTime);
+    if (!mark || !world) continue;
+    const geo = Cesium.Cartographic.fromCartesian(world);
+    const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, world);
+    items.push({
+      ...mark,
+      id: String(entity.id),
+      lat: Cesium.Math.toDegrees(geo.latitude),
+      lon: Cesium.Math.toDegrees(geo.longitude),
+      label: String(entity.label?.text?.getValue(viewer.clock.currentTime) ?? ''),
+      screen: screen ? { x: screen.x, y: screen.y } : null,
+    });
+  }
+  return items;
 }
 
 /** Orbit the camera around the point at the centre of the screen to a top-down (2D) or oblique (3D) pitch. */
@@ -333,6 +421,7 @@ function setView(viewer: Cesium.Viewer, view: MapView): void {
 export function CesiumMap() {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
+  const mirrorRef = useRef<HTMLUListElement>(null);
   const [view, setViewState] = useState<MapView>('3d');
 
   useEffect(() => {
@@ -349,23 +438,47 @@ export function CesiumMap() {
 
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
-      const picked = viewer.scene.pick(movement.position);
-      const entityId = picked?.id instanceof Cesium.Entity ? String(picked.id.id) : null;
-      if (!entityId) return;
-      const deviceId = ownerId(entityId);
-      if (entityId.startsWith('track:')) return;
+      const incidents = useIncidentStore.getState();
+      if (incidents.mode) {
+        const spot = groundAt(viewer, movement.position);
+        if (spot) incidents.mapClick(spot.lat, spot.lon);
+        return;
+      }
+      // Everything under the pointer: a neighbour's label can lie on top of the icon clicked.
+      const hits = viewer.scene
+        .drillPick(movement.position, 8)
+        .flatMap((p) => (p?.id instanceof Cesium.Entity ? [String(p.id.id)] : []));
       const { devices, select } = useTelemetryStore.getState();
-      if (devices.some((d) => d.id === deviceId && d.type === 'drone')) select(deviceId);
+      const droneId = droneForClick(hits, devices);
+      if (droneId) select(droneId);
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-    syncEntities(viewer, useTelemetryStore.getState(), flownHome, ground);
+    const redraw = () => {
+      syncEntities(viewer, useTelemetryStore.getState(), flownHome, ground);
+      if (mirrorRef.current) writeMirror(mirrorRef.current, readMarkers(viewer));
+    };
+    redraw();
+    // Telemetry arrives many times a second; drawing a few times a second is enough and far cheaper.
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      waiting ??= setTimeout(() => {
+        waiting = undefined;
+        redraw();
+      }, REDRAW_EVERY_MS);
+    };
     const unsubscribe = useTelemetryStore.subscribe((state) => {
-      syncEntities(viewer, state, flownHome, ground);
+      soon();
       panToDevice(viewer, state, lastPanSeq, ground);
     });
+    // Redraw on the clock too, so a source that goes silent changes its look.
+    const unsubscribeClock = useClock.subscribe(soon);
+    const unsubscribeIncident = useIncidentStore.subscribe(soon);
 
     return () => {
       unsubscribe();
+      unsubscribeClock();
+      unsubscribeIncident();
+      clearTimeout(waiting);
       handler.destroy();
       viewerRef.current = null;
       viewer.destroy();
@@ -382,6 +495,7 @@ export function CesiumMap() {
   return (
     <>
       <div ref={containerRef} className="map-container" data-testid={TESTIDS.mapCanvas} />
+      <ul ref={mirrorRef} hidden data-testid={TESTIDS.mapEntities} />
       <div className="map-view-toggle" role="group" aria-label="Map view" data-testid={TESTIDS.mapViewToggle}>
         {(['2d', '3d'] as const).map((v) => (
           <button

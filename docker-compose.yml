@@ -19,6 +19,7 @@ services:
       - "4000:4000"
     environment:
       PORT: "4000"
+      BUGS: ${BUGS:-}
       SIM_SHARED_SECRET: ${SIM_SHARED_SECRET:-sim-secret}
       SIM_URL: http://simulator:4100
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
@@ -82,4 +83,6 @@ services:
       MAP_TILES: ${MAP_TILES:-google}
       MAP_TERRAIN: ${MAP_TERRAIN:-world}
       CESIUM_ION_TOKEN: ${CESIUM_ION_TOKEN:-}
+      BUGS: ${BUGS:-}          # nginx image
+      VITE_BUGS: ${BUGS:-}     # Vite dev server
     restart: unless-stopped

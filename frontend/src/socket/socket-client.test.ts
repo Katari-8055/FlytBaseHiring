@@ -138,4 +138,31 @@ describe('SocketClient', () => {
     fake.active = true;
     vi.useRealTimers();
   });
+
+  it('sends a topic key on first subscribe and again after every reconnect, and only for that topic', () => {
+    const client = new SocketClient();
+    client.connect('http://x', 'org');
+    fake.connected = true;
+    fake.fire('connect');
+    const off = client.subscribe('private', () => undefined, 'k1');
+    client.subscribe('telemetry', () => undefined);
+    expect(fake.emit.mock.calls).toEqual([
+      ['Subscribe', { topic: 'private', key: 'k1' }],
+      ['Subscribe', { topic: 'telemetry' }],
+    ]);
+
+    for (let i = 0; i < 2; i++) {
+      fake.emit.mockClear();
+      fake.fire('connect');
+      expect(fake.emit.mock.calls).toEqual([
+        ['Subscribe', { topic: 'private', key: 'k1' }],
+        ['Subscribe', { topic: 'telemetry' }],
+      ]);
+    }
+
+    off();
+    fake.emit.mockClear();
+    client.subscribe('private', () => undefined);
+    expect(fake.emit).toHaveBeenCalledWith('Subscribe', { topic: 'private' });
+  });
 });

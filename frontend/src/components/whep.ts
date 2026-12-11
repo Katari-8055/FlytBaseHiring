@@ -44,6 +44,14 @@ async function openSession(url: string, video: HTMLVideoElement, onPlaying: () =
 }
 
 /**
+ * A number that grows with every new picture. The element's clock is not enough:
+ * it can keep running while the picture is stuck. It is only the fallback.
+ */
+export function frameCount(video: HTMLVideoElement): number {
+  return video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+}
+
+/**
  * Plays a WHEP stream and keeps it alive: any failure (path missing, peer
  * connection dropped, frames stalled) triggers a reconnect after a short pause,
  * forever, until the returned cleanup runs. That is what makes video faults
@@ -54,7 +62,7 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
   let cancelled = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let stallTimer: ReturnType<typeof setInterval> | null = null;
-  let lastTime = -1;
+  let lastFrames = -1;
   let lastProgress = Date.now();
   let first = true;
 
@@ -76,11 +84,13 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
   };
 
   const watchStall = () => {
-    lastTime = -1;
+    lastFrames = -1;
     lastProgress = Date.now();
     stallTimer = setInterval(() => {
-      if (video.currentTime !== lastTime) {
-        lastTime = video.currentTime;
+      const frames = frameCount(video);
+      // A hidden tab may stop drawing; that is not a stalled stream.
+      if (frames !== lastFrames || document.visibilityState === 'hidden') {
+        lastFrames = frames;
         lastProgress = Date.now();
       } else if (Date.now() - lastProgress > STALL_MS) {
         scheduleRetry();
@@ -94,6 +104,8 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
     first = false;
     try {
       const next = await openSession(url, video, () => {
+        // A track can arrive after the player was closed; starting timers then would leak them.
+        if (cancelled) return;
         onState('playing');
         watchStall();
       });

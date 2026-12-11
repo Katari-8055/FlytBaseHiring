@@ -71,7 +71,8 @@ see how the cockpit copes. Each button is a `POST /api/control/fault`.
 | `video-flicker` | Stream restarted every `value` seconds. | default 30 | period s, default 5 |
 
 Video faults take a `deviceId` for one drone, or apply to all drones without it.
-The video tile shows `reconnecting` while it recovers.
+`socket-drop` takes a `deviceId` too (use `value: 100` to silence that drone).
+The video tile shows `frozen` or `reconnecting` while it recovers.
 
 ```bash
 curl -X POST localhost:4000/api/control/fault -H 'content-type: application/json' \
@@ -115,3 +116,36 @@ The cockpit talks to the backend the same way the real FlytBase Cockpit does:
 
 Rules that keep it simple: the services only share `protocol/`, each service has
 its own Dockerfile and README, and nothing persists between restarts.
+
+## Incidents API
+
+Plain JSON. Errors are `{ error }`. A member proves who they are with their secret key in the `x-participant-key`
+header; the owner key goes in `x-owner-key`.
+
+| Method | Path | Body | Who |
+|---|---|---|---|
+| POST | `/api/incidents` | `{ title, createdByName, idempotencyKey }` | anyone; returns `ownerKey`, `inviteToken` |
+| GET | `/api/invites/:token` | | holder of the link |
+| POST | `/api/invites/:token/join` | `{ name, role, clientId, idempotencyKey }` | holder of the link; returns the participant `key` |
+| GET | `/api/incidents/:id` | | member or owner |
+| GET | `/api/incidents/:id/events?afterSeq=N` | | member or owner |
+| POST | `/api/incidents/:id/pins` | `{ id, participantId, lat, lon, note, category?, droneId?, photo? }` | member |
+| POST | `/api/incidents/:id/areas` | `{ id, participantId, label, shape, center+radiusM or points, droneId?, replacesId? }` | member |
+| POST | `/api/incidents/:id/messages` | `{ id, from, to, text, droneId?, urgent? }` | member |
+| POST | `/api/incidents/:id/messages/:messageId/receipt` | `{ participantId, kind: "delivered" or "acknowledged" }` | a recipient |
+| POST | `/api/incidents/:id/requests` | `{ id, participantId, text, droneId?, lat?, lon? }` (a drone or a place) | member |
+| POST | `/api/incidents/:id/requests/:requestId` | `{ participantId, status: "accepted", "done" or "declined" }` | drone operator or owner |
+| POST | `/api/incidents/:id/location` | `{ participantId, lat, lon, accuracy?, source? }` | member |
+| POST | `/api/incidents/:id/incident-location` | `{ participantId, lat, lon }` | member |
+| POST | `/api/incidents/:id/leave` | `{ participantId }` | member |
+| POST | `/api/incidents/:id/end` | `{ participantId }` | owner |
+| POST | `/api/incidents/:id/review-token` | | owner |
+| GET | `/api/review/:token` | | holder of a review link, after the end |
+| GET | `/api/config/freshness`, `/api/config/warnings` | | anyone (limits, read only) |
+
+The `id` of a pin, area, message or request is chosen by the client; sending it again returns the same item.
+Changing or deleting anything recorded answers 405. Private messages, and acknowledgements of them, reach others only as
+a `hidden` event, so `seq` has no gaps.
+
+Live updates: `Subscribe { topic, key }` on `{org}/incident/{incidentId}/participant/{participantId}`.
+The server sends `{ kind: "snapshot" | "event" | "location" | "delivered" | "refused", ... }` on that topic.

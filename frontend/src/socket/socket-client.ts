@@ -1,5 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
 import { CLIENT_EVENTS } from '@cockpit/protocol';
+import type { SubscribeMessage } from '@cockpit/protocol';
 
 export type SocketStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -14,6 +15,8 @@ export class SocketClient {
   private socket: Socket | null = null;
   private handlers = new Map<string, Set<Handler>>();
   private statusListeners = new Set<(s: SocketStatus) => void>();
+  /** Secret keys for private topics, resent on every (re)subscribe. */
+  private keys = new Map<string, string>();
 
   connect(url: string, orgId: string): void {
     if (this.socket) this.disconnect();
@@ -29,7 +32,7 @@ export class SocketClient {
     socket.on('connect', () => {
       this.setStatus('connected');
       for (const topic of this.handlers.keys()) {
-        socket.emit(CLIENT_EVENTS.SUBSCRIBE, { topic });
+        socket.emit(CLIENT_EVENTS.SUBSCRIBE, this.subscribeMessage(topic));
       }
     });
 
@@ -84,12 +87,13 @@ export class SocketClient {
   }
 
   /** Ref-counted: Subscribe is sent on the first handler, Unsubscribe on the last. */
-  subscribe(topic: string, handler: Handler): () => void {
+  subscribe(topic: string, handler: Handler, key?: string): () => void {
+    if (key) this.keys.set(topic, key);
     let set = this.handlers.get(topic);
     if (!set) {
       set = new Set();
       this.handlers.set(topic, set);
-      if (this.socket?.connected) this.socket.emit(CLIENT_EVENTS.SUBSCRIBE, { topic });
+      if (this.socket?.connected) this.socket.emit(CLIENT_EVENTS.SUBSCRIBE, this.subscribeMessage(topic));
     }
     set.add(handler);
     return () => {
@@ -98,9 +102,15 @@ export class SocketClient {
       current.delete(handler);
       if (current.size === 0) {
         this.handlers.delete(topic);
+        this.keys.delete(topic);
         if (this.socket?.connected) this.socket.emit(CLIENT_EVENTS.UNSUBSCRIBE, { topic });
       }
     };
+  }
+
+  private subscribeMessage(topic: string): SubscribeMessage {
+    const key = this.keys.get(topic);
+    return key ? { topic, key } : { topic };
   }
 
   private setStatus(s: SocketStatus) {

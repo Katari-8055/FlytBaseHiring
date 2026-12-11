@@ -89,6 +89,7 @@
       <label><input id="f-delay-ms" type="number" value="1500" min="0" step="100" style="width:80px" /> ms (+50% jitter)</label>
       <button id="f-drop" data-testid="dash-fault-drop">Drop telemetry</button>
       <label><input id="f-drop-pct" type="number" value="30" min="0" max="100" style="width:70px" /> %</label>
+      <label>from <select id="f-drop-dev" data-testid="dash-fault-drop-device"><option value="">all</option></select></label>
       <label>for <input id="f-net-s" type="number" value="0" min="0" style="width:70px" /> s (0 = until cleared)</label>
     </div>
     <h2 style="margin-top:14px">Video</h2>
@@ -206,7 +207,9 @@
   $('f-refuse').onclick = () => fault('refuse', { kind: 'socket-refuse', seconds: secs('f-refuse-s') });
   $('f-simoff').onclick = () => fault('sim offline', { kind: 'sim-offline', seconds: secs('f-simoff-s') });
   $('f-delay').onclick = () => fault('delay', { kind: 'socket-delay', value: parseFloat($('f-delay-ms').value) || 0, seconds: secs('f-net-s') });
-  $('f-drop').onclick = () => fault('drop', { kind: 'socket-drop', value: parseFloat($('f-drop-pct').value) || 0, seconds: secs('f-net-s') });
+  $('f-drop').onclick = () => fault('drop', { kind: 'socket-drop', deviceId: $('f-drop-dev').value || undefined, value: parseFloat($('f-drop-pct').value) || 0, seconds: secs('f-net-s') });
+  // Choosing one drone usually means "silence it", so start at 100 %.
+  $('f-drop-dev').onchange = () => { $('f-drop-pct').value = $('f-drop-dev').value ? 100 : 30; };
   $('f-freeze').onclick = () => fault('video freeze', { kind: 'video-freeze', deviceId: vdev(), seconds: secs('f-freeze-s') });
   $('f-stutter').onclick = () => fault('video stutter', { kind: 'video-stutter', deviceId: vdev() });
   $('f-degrade').onclick = () => fault('video degrade', { kind: 'video-degrade', deviceId: vdev() });
@@ -223,9 +226,12 @@
     }).join('');
   }
   function renderVideoDevices() {
-    const sel = $('f-video-dev'); const cur = sel.value;
-    sel.innerHTML = '<option value="">all</option>' + state.devices.filter((d) => d.type === 'drone').map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
-    sel.value = cur;
+    const options = '<option value="">all</option>' + state.devices.filter((d) => d.type === 'drone').map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
+    for (const id of ['f-video-dev', 'f-drop-dev']) {
+      const sel = $(id); const cur = sel.value;
+      sel.innerHTML = options;
+      sel.value = cur;
+    }
   }
 
   const poll = async () => {

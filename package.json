@@ -3,6 +3,8 @@
   "private": true,
   "workspaces": ["protocol", "backend", "simulator", "frontend"],
   "scripts": {
+    "qa": "npm run qa --prefix tester",
+    "qa:quick": "npm run qa:quick --prefix tester",
     "dev": "concurrently -k -n backend,simulator,frontend -c blue,green,magenta \"npm run dev:backend\" \"npm run dev:simulator\" \"npm run dev:frontend\"",
     "dev:backend": "npm run dev -w backend",
     "dev:simulator": "npm run dev -w simulator",

@@ -1,3 +1,4 @@
+import { parseTopic } from '@cockpit/protocol';
 import type { ActiveFault, FaultKind, FaultRequest } from '@cockpit/protocol';
 import type { VideoController, VideoMode } from './video.js';
 
@@ -37,6 +38,8 @@ export class FaultController {
   private simOffline: TimedWindow | null = null;
   private delay: (TimedWindow & { ms: number }) | null = null;
   private drop: (TimedWindow & { pct: number }) | null = null;
+  /** socket-drop limited to one device each. */
+  private deviceDrops = new Map<string, TimedWindow & { pct: number }>();
   private videoFaults = new Map<string, VideoFault>();
   private readonly now: () => number;
 
@@ -66,9 +69,10 @@ export class FaultController {
   }
 
   shouldDrop(topic: string): boolean {
-    const d = this.active(this.drop);
-    if (!d || topic === 'devices') return false;
-    return Math.random() * 100 < d.pct;
+    if (topic === 'devices') return false;
+    const deviceId = parseTopic(topic)?.deviceId;
+    const one = deviceId ? this.active(this.deviceDrops.get(deviceId) ?? null) : null;
+    return [this.active(this.drop), one].some((d) => d !== null && Math.random() * 100 < d.pct);
   }
 
   list(): ActiveFault[] {
@@ -77,6 +81,9 @@ export class FaultController {
     if (this.active(this.simOffline)) out.push({ kind: 'sim-offline', until: this.simOffline!.until });
     if (this.active(this.delay)) out.push({ kind: 'socket-delay', until: this.delay!.until, value: this.delay!.ms });
     if (this.active(this.drop)) out.push({ kind: 'socket-drop', until: this.drop!.until, value: this.drop!.pct });
+    for (const [deviceId, d] of this.deviceDrops) {
+      if (this.active(d)) out.push({ kind: 'socket-drop', deviceId, until: d.until, value: d.pct });
+    }
     for (const [deviceId, f] of this.videoFaults) out.push({ kind: f.kind, deviceId, until: f.until, value: f.value });
     return out;
   }
@@ -96,9 +103,12 @@ export class FaultController {
       case 'socket-delay':
         this.delay = { until, ms: Math.max(0, req.value ?? 1000) };
         break;
-      case 'socket-drop':
-        this.drop = { until, pct: Math.min(100, Math.max(0, req.value ?? 30)) };
+      case 'socket-drop': {
+        const drop = { until, pct: Math.min(100, Math.max(0, req.value ?? 30)) };
+        if (req.deviceId) this.deviceDrops.set(req.deviceId, drop);
+        else this.drop = drop;
         break;
+      }
       case 'sim-offline':
         this.simOffline = { until };
         this.deps.kickSimulator();
@@ -173,7 +183,13 @@ export class FaultController {
     if (all || kind === 'socket-refuse') this.refuse = null;
     if (all || kind === 'sim-offline') this.simOffline = null;
     if (all || kind === 'socket-delay') this.delay = null;
-    if (all || kind === 'socket-drop') this.drop = null;
+    if (all || kind === 'socket-drop') {
+      if (deviceId) this.deviceDrops.delete(deviceId);
+      else {
+        this.drop = null;
+        this.deviceDrops.clear();
+      }
+    }
     for (const [id, f] of [...this.videoFaults]) {
       if ((all || f.kind === kind) && (!deviceId || deviceId === id)) await this.clearVideo(id);
     }

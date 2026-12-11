@@ -26,4 +26,7 @@ export const config = {
   mapTerrain: asMapTerrain(w.mapTerrain ?? import.meta.env.VITE_MAP_TERRAIN),
   /** Optional Cesium ion token; empty uses the token bundled with CesiumJS. */
   ionToken: w.ionToken ?? import.meta.env.VITE_CESIUM_ION_TOKEN ?? '',
+  // Switchable defects, off by default. The dev server reads VITE_BUGS; the nginx image replaces
+  // the placeholder in the built bundle when it starts. Deliberately not part of window.__config.
+  bugs: String(import.meta.env.VITE_BUGS ?? '@@COCKPIT_FLAGS@@'),
 };

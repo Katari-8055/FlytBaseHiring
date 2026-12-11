@@ -19,7 +19,7 @@ describe('telemetry store', () => {
     expect(useTelemetryStore.getState().selectedDeviceId).toBe('drone-1');
   });
 
-  it('re-selects the first remaining drone and prunes data when a device is removed', () => {
+  it('keeps a removed drone selected and prunes its data', () => {
     const s = useTelemetryStore.getState();
     s.setDevices([
       { id: 'drone-1', type: 'drone', name: 'Drone 1' },
@@ -29,7 +29,8 @@ describe('telemetry store', () => {
     s.applyPayload('drone-2', 'battery', { percent: 40 });
     s.setDevices([{ id: 'drone-1', type: 'drone', name: 'Drone 1' }]);
     const after = useTelemetryStore.getState();
-    expect(after.selectedDeviceId).toBe('drone-1');
+    expect(after.selectedDeviceId).toBe('drone-2');
+    expect(after.removed['drone-2']?.name).toBe('Drone 2');
     expect(after.data['drone-2']).toBeUndefined();
   });
 

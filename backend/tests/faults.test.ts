@@ -40,6 +40,18 @@ describe('socket faults', () => {
     expect(faults.shouldDrop('flytbase/drone-1/telemetry/battery')).toBe(false);
   });
 
+  it('drops telemetry for one drone only when a deviceId is given', async () => {
+    const { faults } = make({ t: 0 });
+    await faults.apply({ kind: 'socket-drop', deviceId: 'drone-1', value: 100 });
+    expect(faults.shouldDrop('flytbase/drone-1/telemetry/heartbeat')).toBe(true);
+    expect(faults.shouldDrop('flytbase/drone-2/telemetry/heartbeat')).toBe(false);
+    expect(faults.shouldDrop('flytbase/dock-1/telemetry/heartbeat')).toBe(false);
+    expect(faults.list()).toEqual([{ kind: 'socket-drop', deviceId: 'drone-1', until: null, value: 100 }]);
+    await faults.clear('socket-drop', 'drone-1');
+    expect(faults.shouldDrop('flytbase/drone-1/telemetry/heartbeat')).toBe(false);
+    expect(faults.list()).toEqual([]);
+  });
+
   it('delays within [ms, 1.5ms] and sim-offline kicks the simulator', async () => {
     const { faults, kickSimulator } = make({ t: 0 });
     expect(faults.delayFor()).toBe(0);

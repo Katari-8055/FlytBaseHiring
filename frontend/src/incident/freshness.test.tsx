@@ -4,7 +4,7 @@ import { DeviceList } from '../components/DeviceList';
 import { writeMirror } from '../components/map-mirror';
 import { TelemetryPanel } from '../components/TelemetryPanel';
 import { useTelemetryStore } from '../store/telemetry.store';
-import { clockOffset, useClock } from './clock';
+import { clockOffset, startClock, useClock } from './clock';
 import { buildDroneView, droneForClick, readPosition, telemetryAge } from './droneView';
 import { liveness, participantFreshness, videoFreshness } from './freshness';
 import { freshnessConfig } from './freshness.config';
@@ -181,8 +181,11 @@ describe('map clicks and server clock', () => {
   });
 
   it('corrects a wrong laptop clock but ignores measurement noise', () => {
-    expect(clockOffset(1000, 61_000, 1100)).toBe(59_950);
+    expect(clockOffset(1000, 61_000, 1100)).toBe(59_900);
+    expect(clockOffset(61_000, 1000, 61_100)).toBe(-60_000);
     expect(clockOffset(1000, 1100, 4000)).toBe(0);
+    // A request that left late on a busy page, with clocks 60 ms apart: not a 2 s correction.
+    expect(clockOffset(1000, 5060, 5010)).toBe(50);
   });
 });
 
@@ -216,5 +219,17 @@ describe('map mirror', () => {
     expect(first).toHaveAttribute('data-freshness', 'stale');
     expect(first).toHaveAttribute('data-drone-id', 'drone-1');
     expect(first).toHaveAttribute('data-lat', '1.0000000');
+  });
+});
+
+describe('the browser losing the network', () => {
+  it('reads Disconnected at once, without waiting for the socket to notice', () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const stop = startClock();
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    expect(useClock.getState().status).toBe('disconnected');
+    stop();
+    online.mockRestore();
   });
 });

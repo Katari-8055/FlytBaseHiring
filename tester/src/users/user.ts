@@ -62,7 +62,7 @@ export class User {
     await this.page.goto(config.app, { timeout: limits.pageLoadMs });
     await this.id('incident-name-input').fill(this.name, { timeout: limits.pageLoadMs });
     await this.id('incident-title-input').fill(title);
-    await this.id('incident-start').click();
+    await this.id('incident-start').click({ timeout: limits.pageLoadMs });
     await this.inside();
     await this.tab('incident');
     const link = await this.id('invite-link').inputValue();
@@ -79,7 +79,7 @@ export class User {
 
   async join(link: string, role?: string): Promise<string> {
     await this.openInvite(link, role);
-    await this.id('incident-join').click();
+    await this.id('incident-join').click({ timeout: limits.pageLoadMs });
     return this.inside();
   }
 
@@ -185,9 +185,19 @@ export class User {
     await this.id('area-label').fill(label);
   }
 
+  /** Draws and shares an area. A tap while the map is still moving can make a shape the app refuses: draw it again. */
   async area(label: string, shape: 'circle' | 'polygon' = 'circle'): Promise<void> {
-    await this.startArea(label, shape);
-    await this.id('area-save').click();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.startArea(label, shape);
+      await this.id('area-save').click();
+      const outcome = await until(
+        async () => ((await this.id('area-form').count()) === 0 ? 'closed' : (await this.id('pin-error').count()) ? 'refused' : 'sending'),
+        (v) => v !== 'sending',
+        limits.settleMs,
+      );
+      if (outcome.value !== 'refused' || attempt === 2) return;
+      await this.id('pin-cancel').click();
+    }
   }
 
   /** Replaces a circle area with a new boundary. */

@@ -16,12 +16,14 @@ let offsetMs = 0;
 export const serverNow = (): number => Date.now() + offsetMs;
 
 /**
- * The measurement is only as exact as the round trip (slow while the map loads), so a
- * difference smaller than that is noise and the local clock is used as it is.
+ * The server read its clock at some moment between sending and receiving (slow, and lopsided,
+ * while the map loads). So the difference between the clocks lies in a range; take the value in it
+ * closest to zero. Never correct by more than the measurement proves.
  */
 export function clockOffset(sentAt: number, serverTime: number, receivedAt: number): number {
-  const offset = serverTime - (sentAt + receivedAt) / 2;
-  return Math.abs(offset) > (receivedAt - sentAt) / 2 ? offset : 0;
+  const least = serverTime - receivedAt;
+  const most = serverTime - sentAt;
+  return least > 0 ? least : most < 0 ? most : 0;
 }
 
 async function syncWithServer(): Promise<void> {
@@ -35,15 +37,21 @@ async function syncWithServer(): Promise<void> {
 }
 
 export function startClock(): () => void {
-  const onStatus = (status: SocketStatus) => {
+  // The browser knows at once that the network is gone; the socket can take seconds to notice.
+  const onStatus = () => {
+    const status: SocketStatus = navigator.onLine === false ? 'disconnected' : socketClient.status;
     useClock.setState({ status, now: serverNow() });
     if (status === 'connected') void syncWithServer();
   };
-  onStatus(socketClient.status);
+  onStatus();
   const off = socketClient.onStatus(onStatus);
+  window.addEventListener('offline', onStatus);
+  window.addEventListener('online', onStatus);
   const timer = setInterval(() => useClock.setState({ now: serverNow() }), freshnessConfig.tickMs);
   return () => {
     off();
+    window.removeEventListener('offline', onStatus);
+    window.removeEventListener('online', onStatus);
     clearInterval(timer);
   };
 }

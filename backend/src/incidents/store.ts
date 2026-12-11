@@ -1,13 +1,15 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { INCIDENT_LIMITS, PIN_CATEGORIES, ROLES, metresBetween } from '@cockpit/protocol';
+import { INCIDENT_LIMITS, PHOTO_PATTERN, PIN_CATEGORIES, ROLES, metresBetween } from '@cockpit/protocol';
 import type {
   Area,
   AreaShape,
   ChatMessage,
   CreateAreaRequest,
+  CreateDroneRequest,
   CreateIncidentRequest,
   CreateIncidentResponse,
   CreatePinRequest,
+  DroneRequest,
   GeoPoint,
   Incident,
   IncidentEvent,
@@ -23,9 +25,11 @@ import type {
   Participant,
   Pin,
   PinCategory,
+  ReceiptRequest,
   Role,
   SendMessageRequest,
   SharedContext,
+  UpdateDroneRequest,
 } from '@cockpit/protocol';
 import { bug } from '../bugs.js';
 import type { DroneReading } from './watcher.js';
@@ -62,6 +66,7 @@ interface IncidentRecord {
   pins: Map<string, Pin>;
   areas: Map<string, Area>;
   messages: Map<string, ChatMessage>;
+  requests: Map<string, DroneRequest>;
   nextSeq: number;
   /** Server-only secrets, by participant id. */
   secrets: Map<string, { key: string; clientId: string }>;
@@ -107,6 +112,14 @@ const point = (value: unknown, field: string): GeoPoint => {
   const p = (value ?? {}) as Partial<GeoPoint>;
   return { lat: coordinate(p.lat, `${field}.lat`, 90), lon: coordinate(p.lon, `${field}.lon`, 180) };
 };
+
+function photo(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > INCIDENT_LIMITS.photoChars || !PHOTO_PATTERN.test(value)) {
+    throw new IncidentError(400, 'photo must be a small JPEG or PNG');
+  }
+  return value;
+}
 
 function areaShape(body: Record<string, unknown>): AreaShape {
   if (body.shape === 'circle') {
@@ -164,6 +177,7 @@ export class IncidentStore {
         pins: new Map(),
         areas: new Map(),
         messages: new Map(),
+        requests: new Map(),
         nextSeq: 1,
         secrets: new Map(),
         joinRequests: new Map(),
@@ -289,6 +303,7 @@ export class IncidentStore {
       pins: pinsLeftOut ? [] : [...r.pins.values()],
       areas: [...r.areas.values()].map((a) => ({ ...a })),
       messages: [...r.messages.values()].filter((m) => canReadMessage(m, viewer)),
+      requests: [...r.requests.values()].map((q) => ({ ...q })),
       lastSeq: r.nextSeq - 1,
     };
   }
@@ -361,6 +376,7 @@ export class IncidentStore {
       createdByName: author.name,
       createdAt: this.now().toISOString(),
       context: this.context(r, author, droneId),
+      photo: photo(body.photo),
     };
     r.pins.set(id, pin);
     this.addEvent(r, author.id, author.name, { type: 'pin_added', payload: { pin } });
@@ -424,10 +440,94 @@ export class IncidentStore {
       droneId,
       at: this.now().toISOString(),
       context: this.context(r, author, droneId),
+      urgent: body.urgent === true,
+      deliveredTo: [],
+      acknowledgedBy: [],
     };
     r.messages.set(id, message);
     this.addEvent(r, author.id, author.name, { type: 'message_sent', payload: { message } });
     return message;
+  }
+
+  /** A recipient says their device has the message, or that they have read an urgent one. */
+  receipt(incidentId: string, messageId: string, body: Partial<ReceiptRequest>, key: unknown): ChatMessage {
+    const r = this.openFor(incidentId);
+    const reader = this.authenticate(r, body.participantId, key);
+    const message = r.messages.get(messageId);
+    if (!message || message.from === reader.id || !canReadMessage(message, reader.id)) throw notFound();
+    if (body.kind !== 'delivered' && body.kind !== 'acknowledged') {
+      throw new IncidentError(400, "kind must be 'delivered' or 'acknowledged'");
+    }
+    const add = (list: string[]) => (list.includes(reader.id) ? list : [...list, reader.id]);
+    const acknowledges = body.kind === 'acknowledged' && message.urgent && !message.acknowledgedBy.includes(reader.id);
+    const next: ChatMessage = {
+      ...message,
+      deliveredTo: add(message.deliveredTo),
+      acknowledgedBy: acknowledges ? add(message.acknowledgedBy) : message.acknowledgedBy,
+    };
+    // A new object, so the recorded "message sent" entry stays exactly as it was.
+    r.messages.set(messageId, next);
+    if (next.deliveredTo.length !== message.deliveredTo.length) {
+      const readers = this.presentIds(r).filter((id) => canReadMessage(message, id));
+      this.opts.onLive?.(incidentId, { kind: 'delivered', messageId, participantId: reader.id }, readers);
+    }
+    if (acknowledges) {
+      const payload = { messageId, participantId: reader.id, from: message.from, to: message.to };
+      this.addEvent(r, reader.id, reader.name, { type: 'message_acknowledged', payload });
+    }
+    return next;
+  }
+
+  addRequest(incidentId: string, body: Partial<CreateDroneRequest>, key: unknown): DroneRequest {
+    const r = this.openFor(incidentId);
+    const author = this.authenticate(r, body.participantId, key);
+    const id = token(body.id, 'id');
+    const existing = this.repeated(r.requests, id, author.id);
+    if (existing) return existing;
+
+    const droneId = optionalDrone(body.droneId);
+    const place = body.lat === undefined && body.lon === undefined ? null : point(body, 'place');
+    if (!droneId && !place) throw new IncidentError(400, 'a request needs a place or a drone');
+    const at = this.now().toISOString();
+    const request: DroneRequest = {
+      id,
+      text: text(body.text, 'text', INCIDENT_LIMITS.requestText),
+      droneId,
+      place,
+      status: 'open',
+      createdBy: author.id,
+      createdByName: author.name,
+      createdAt: at,
+      handledByName: null,
+      updatedAt: at,
+      context: this.context(r, author, droneId),
+    };
+    r.requests.set(id, request);
+    this.addEvent(r, author.id, author.name, { type: 'request_added', payload: { request } });
+    return request;
+  }
+
+  /** The drone team (or the owner) takes a request on, finishes it or turns it down. */
+  updateRequest(incidentId: string, requestId: string, body: Partial<UpdateDroneRequest>, key: unknown): DroneRequest {
+    const r = this.openFor(incidentId);
+    const actor = this.authenticate(r, body.participantId, key);
+    const request = r.requests.get(requestId);
+    if (!request) throw notFound();
+    if (actor.role !== 'drone_operator' && actor.role !== 'owner') {
+      throw new IncidentError(403, 'only the drone team or the owner can answer a request');
+    }
+    const status = body.status;
+    if (status !== 'accepted' && status !== 'done' && status !== 'declined') {
+      throw new IncidentError(400, "status must be 'accepted', 'done' or 'declined'");
+    }
+    if (request.status === status) return request;
+    if (request.status === 'done' || request.status === 'declined') {
+      throw new IncidentError(409, 'that request is already closed');
+    }
+    const next: DroneRequest = { ...request, status, handledByName: actor.name, updatedAt: this.now().toISOString() };
+    r.requests.set(requestId, next);
+    this.addEvent(r, actor.id, actor.name, { type: 'request_updated', payload: { request: next } });
+    return next;
   }
 
   setIncidentLocation(incidentId: string, body: Record<string, unknown>, key: unknown): Incident {

@@ -2,6 +2,8 @@
  * Everything on screen about one drone is derived here, from that drone's id only.
  * Telemetry is treated as unknown data: any field may be missing or new.
  */
+import { brokenRules, type WarningRule } from '@cockpit/protocol';
+import { bug } from '../bugs';
 import type { DeviceInfo } from '@cockpit/protocol';
 import type { DeviceData } from '../store/telemetry.store';
 import { liveness, type Freshness } from './freshness';
@@ -22,6 +24,8 @@ export interface Field {
 export type Arrivals = Record<string, number>;
 
 export interface DroneView {
+  /** Warnings from the configured limits on telemetry values. */
+  ruleWarnings: WarningRule[];
   id: string;
   name: string;
   dockName: string | null;
@@ -136,6 +140,8 @@ export function buildDroneView(input: DroneViewInput): DroneView | null {
     positionAgeMs,
     positionFreshness: position ? state(positionAgeMs) : 'unavailable',
     removed,
+    // BUG warning_hidden: values past their limits raise nothing on screen.
+    ruleWarnings: removed || bug('warning_hidden') ? [] : brokenRules((own ?? {}) as Record<string, unknown>),
     fields: [...all(own, ''), ...(dock ? all(data[dock.id], 'dock/') : [])],
   };
 }

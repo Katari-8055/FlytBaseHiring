@@ -17,7 +17,7 @@ Reload the browser after switching. Restarting the backend clears all incidents.
 No route, page, log line, DOM attribute or window variable lists the flags. The backend reads the `BUGS` variable; the
 frontend image writes it into its compiled JavaScript when the container starts (Vite dev mode reads `VITE_BUGS`).
 
-## The 16 bugs
+## The bugs
 
 Level 1: one user. Level 2: the screen does not match the data. Level 3: several users, time or failures.
 
@@ -39,6 +39,12 @@ Level 1: one user. Level 2: the screen does not match the data. Level 3: several
 | 14 | `old_area_current` | 3 | 6.2 | A replaced area is marked "replaced" | It still looks current | Two current boundaries on the map | `areaStatus` in `incident.store.ts` |
 | 15 | `ghost_presence` | 3 | FR-1.4 | A dropped person shows disconnected | The drop is never noticed | Close their tab: still "connected" | `setPresence` in `store.ts` |
 | 16 | `non_owner_end` | 3 | FR-1.5 | Only the owner can end | Anyone may join with the role "owner" without the owner key | A guest picks "Incident owner" and gets the End button | `join` in `store.ts` |
+| 17 | `receipt_early` | 3 | 6.4 | "Delivered" counts only devices that have the message | Counted as delivered to everyone at once | Send while someone is offline: it says they have it | `deliveryOf` in `delivery.ts` |
+| 18 | `request_stuck` | 3 | 6.5 | The asker sees the request accepted, done or declined | The asker's screen never updates | Ask, have the drone team accept: you still see "waiting" | `applyEvent` in `incident.store.ts` |
+| 19 | `warning_hidden` | 2 | FR-3.2, 6.6 | A value past its limit shows a warning | No warning from the limits is shown | Battery runs low with nothing on screen | `buildDroneView` in `droneView.ts` |
+| 20 | `slow_keeps_video` | 2 | 8.3 | On a very slow connection the video pauses | The video keeps playing | Throttle the browser: video stays on | `VideoTile` |
+| 21 | `photo_dropped` | 3 | FR-4.1 | Everyone gets the photo with the pin | Only the author keeps it (until they reload) | Share a photo: others see the pin only | `applyEvent` in `incident.store.ts` |
+| 22 | `summary_outdated` | 2 | 7.6, 6.2 | The summary lists only boundaries in force | Replaced ones are listed too | A newcomer is told two boundaries apply | `summarise` in `summary.ts` |
 
 Seven of the bugs are found only by watching several users or time pass (7, 8, 10, 14, 15, and 11 and 13 after the end).
 

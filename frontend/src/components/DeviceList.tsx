@@ -26,13 +26,17 @@ export function DeviceList() {
           const dockData = dock ? data[dock.id] : undefined;
           const flight = dd?.flight_status?.flight_status;
           const dockStatus = dockData?.dock?.status;
-          const freshness = viewOf(drone.id)?.freshness ?? 'unavailable';
+          const view = viewOf(drone.id);
+          const freshness = view?.freshness ?? 'unavailable';
+          const broken = view?.ruleWarnings ?? [];
+          const worst = broken.find((w) => w.level === 'critical') ?? broken[0];
           return (
             <li
               key={drone.id}
               data-testid={deviceRowTestId(drone.id)}
               data-drone-id={drone.id}
               data-freshness={freshness}
+              data-warning={worst?.level}
               data-selected={selected === drone.id}
               className={`device-row ${selected === drone.id ? 'selected' : ''}`}
               role="button"
@@ -54,6 +58,7 @@ export function DeviceList() {
               </div>
               <div className="device-pills">
                 <span className={`pill fresh-${freshness}`}>{FRESHNESS_LABEL[freshness]}</span>
+                {worst && <span className={`pill pill-warn-${worst.level}`}>{worst.message}</span>}
                 {dock && <span className={`pill pill-${dockStatus ?? 'unknown'}`}>dock {dockStatus ?? '—'}</span>}
                 <span className={`pill pill-${flight ?? 'unknown'}`}>{flight ?? '—'}</span>
               </div>

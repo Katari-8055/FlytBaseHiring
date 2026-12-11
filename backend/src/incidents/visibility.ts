@@ -5,15 +5,16 @@ import type { ChatMessage, IncidentEvent } from '@cockpit/protocol';
 export type Viewer = string;
 export const RECORD: Viewer = 'record';
 
-export function canReadMessage(message: ChatMessage, viewer: Viewer): boolean {
+export function canReadMessage(message: Pick<ChatMessage, 'from' | 'to'>, viewer: Viewer): boolean {
   if (message.to === 'everyone' || viewer === RECORD) return true;
   return message.from === viewer || message.to.includes(viewer);
 }
 
 /** The event as this viewer may see it. A hidden one keeps its seq and carries nothing else. */
 export function eventFor(event: IncidentEvent, viewer: Viewer): IncidentEvent {
-  if (event.type !== 'message_sent' || canReadMessage(event.payload.message, viewer)) return event;
-  return hide(event);
+  const about =
+    event.type === 'message_sent' ? event.payload.message : event.type === 'message_acknowledged' ? event.payload : null;
+  return !about || canReadMessage(about, viewer) ? event : hide(event);
 }
 
 export function hide(event: IncidentEvent): IncidentEvent {

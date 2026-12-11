@@ -15,11 +15,15 @@ const snapshot: IncidentSnapshot = {
   pins: [],
   areas: [],
   messages: [],
+  requests: [],
   lastSeq: 6,
 };
 
 const message = (seq: number): ChatMessage => ({
   id: `m${seq}`,
+  urgent: false,
+  deliveredTo: [],
+  acknowledgedBy: [],
   from: 'p2',
   fromName: 'Bo',
   to: 'everyone',

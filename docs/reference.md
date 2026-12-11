@@ -119,26 +119,33 @@ its own Dockerfile and README, and nothing persists between restarts.
 
 ## Incidents API
 
-Plain JSON under `http://localhost:4000/api/incidents`. Errors are `{ error }`.
-`leave` and `end` also need the participant's secret key in the `x-participant-key` header.
+Plain JSON. Errors are `{ error }`. A member proves who they are with their secret key in the `x-participant-key`
+header; the owner key goes in `x-owner-key`.
 
-| Method | Path | Body | Response |
+| Method | Path | Body | Who |
 |---|---|---|---|
-| GET | `/` | | `{ incidents }` |
-| POST | `/` | `{ title, createdByName, idempotencyKey? }` | `{ incident }` |
-| GET | `/:id` | | `{ incident, participants, events, lastSeq }` |
-| POST | `/:id/join` | `{ name, clientId, idempotencyKey }` | `{ participant, key }` |
-| POST | `/:id/leave` | `{ participantId }` | `{ ok }` |
-| POST | `/:id/end` | `{ participantId }` | `{ incident }` |
-| POST | `/:id/pins` | `{ id, lat, lon, note, category?, droneId?, participantId }` | `{ pin }` |
-| POST | `/:id/messages` | `{ id, from, to, text, droneId? }` (`to`: `"everyone"` or participant ids) | `{ message }` |
-| GET | `/:id/events?afterSeq=N` | (key header optional) | `{ incident, events, lastSeq }` |
+| POST | `/api/incidents` | `{ title, createdByName, idempotencyKey }` | anyone; returns `ownerKey`, `inviteToken` |
+| GET | `/api/invites/:token` | | holder of the link |
+| POST | `/api/invites/:token/join` | `{ name, role, clientId, idempotencyKey }` | holder of the link; returns the participant `key` |
+| GET | `/api/incidents/:id` | | member or owner |
+| GET | `/api/incidents/:id/events?afterSeq=N` | | member or owner |
+| POST | `/api/incidents/:id/pins` | `{ id, participantId, lat, lon, note, category?, droneId?, photo? }` | member |
+| POST | `/api/incidents/:id/areas` | `{ id, participantId, label, shape, center+radiusM or points, droneId?, replacesId? }` | member |
+| POST | `/api/incidents/:id/messages` | `{ id, from, to, text, droneId?, urgent? }` | member |
+| POST | `/api/incidents/:id/messages/:messageId/receipt` | `{ participantId, kind: "delivered" or "acknowledged" }` | a recipient |
+| POST | `/api/incidents/:id/requests` | `{ id, participantId, text, droneId?, lat?, lon? }` (a drone or a place) | member |
+| POST | `/api/incidents/:id/requests/:requestId` | `{ participantId, status: "accepted", "done" or "declined" }` | drone operator or owner |
+| POST | `/api/incidents/:id/location` | `{ participantId, lat, lon, accuracy?, source? }` | member |
+| POST | `/api/incidents/:id/incident-location` | `{ participantId, lat, lon }` | member |
+| POST | `/api/incidents/:id/leave` | `{ participantId }` | member |
+| POST | `/api/incidents/:id/end` | `{ participantId }` | owner |
+| POST | `/api/incidents/:id/review-token` | | owner |
+| GET | `/api/review/:token` | | holder of a review link, after the end |
+| GET | `/api/config/freshness`, `/api/config/warnings` | | anyone (limits, read only) |
 
-Pins and messages also need the key header. The `id` is chosen by the client; sending it again
-returns the same item. `GET /:id` returns private messages only with the reader's key.
-Others receive a `hidden` event in their place, so `seq` has no gaps.
-The backend also adds `drone_freshness` events (`{ droneId, freshness, lastDataAt }`) when a drone goes
-stale, lost or live again.
+The `id` of a pin, area, message or request is chosen by the client; sending it again returns the same item.
+Changing or deleting anything recorded answers 405. Private messages, and acknowledgements of them, reach others only as
+a `hidden` event, so `seq` has no gaps.
 
-Live updates: `Subscribe { topic, key }` on `flytbase/incident/{incidentId}/participant/{participantId}`.
-The server sends `{ kind: "snapshot" | "event" | "refused", ... }` on that topic.
+Live updates: `Subscribe { topic, key }` on `{org}/incident/{incidentId}/participant/{participantId}`.
+The server sends `{ kind: "snapshot" | "event" | "location" | "delivered" | "refused", ... }` on that topic.

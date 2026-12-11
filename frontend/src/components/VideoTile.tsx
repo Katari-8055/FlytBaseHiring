@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { bug } from '../bugs';
 import { useClock } from '../incident/clock';
 import { FRESHNESS_LABEL, agoText, videoFreshness } from '../incident/freshness';
+import { useNetwork } from '../incident/network';
 import { useVideoState } from '../incident/video.store';
 import { freshnessConfig } from '../incident/freshness.config';
 import { useTelemetryStore } from '../store/telemetry.store';
@@ -89,6 +90,28 @@ function VideoFeed({ droneId, name, url }: { droneId?: string; name?: string; ur
   );
 }
 
+/** On a poor connection the picture is the first thing to go; everything else keeps coming. */
+function VideoPaused({ droneId, name }: { droneId?: string; name?: string }) {
+  const resume = useNetwork((s) => s.showAnyway);
+  useEffect(() => {
+    useVideoState.setState({ droneId: droneId ?? null, freshness: 'unavailable' });
+  }, [droneId]);
+  return (
+    <div className="video-tile" data-testid={TESTIDS.videoTile} data-drone-id={droneId} data-video-status="paused" data-freshness="unavailable">
+      <div className="video-header">
+        <span>FPV {name ? `· ${name}` : ''}</span>
+        <span className="video-state" data-testid={TESTIDS.videoState}>Paused</span>
+      </div>
+      <div className="video-placeholder" data-testid={TESTIDS.videoPaused} role="status">
+        Video paused: your connection is slow. Updates keep coming.
+        <button type="button" className="btn btn-small" data-testid={TESTIDS.videoResume} onClick={resume}>
+          Show video anyway
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function VideoTile() {
   const selected = useTelemetryStore((s) => s.selectedDeviceId);
   const devices = useTelemetryStore((s) => s.devices);
@@ -100,6 +123,10 @@ export function VideoTile() {
   const name = gone?.name ?? devices.find((d) => d.id === droneId)?.name;
   const firstUrl = useRef<string | null>(null);
   firstUrl.current ??= url;
+  const paused = useNetwork((s) => s.slow && !s.insisted);
+
+  // BUG slow_keeps_video: a poor connection is noticed but the video keeps taking the bandwidth.
+  if (paused && url !== null && !bug('slow_keeps_video')) return <VideoPaused droneId={droneId} name={name} />;
 
   // BUG video_mismatch: the label follows the selection, but the player is never restarted.
   if (bug('video_mismatch')) return <VideoFeed key="stuck" droneId={droneId} name={name} url={firstUrl.current} />;

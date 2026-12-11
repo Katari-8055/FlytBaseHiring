@@ -48,14 +48,25 @@ export function timeline(events: IncidentEvent[], droneName: (id: string) => str
         const p = e.payload.pin;
         const category = p.category ? `[${p.category}] ` : '';
         return {
-          what: `pinned ${category}“${p.note}” at ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${about(p.droneId)}`,
+          what: `pinned ${category}“${p.note}” at ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${about(p.droneId)}${p.photo ? ' (with a photo)' : ''}`,
           droneId: p.droneId,
         };
       }
       case 'message_sent': {
         const m = e.payload.message;
         const to = m.to === 'everyone' ? 'everyone' : `${m.to.map((id) => names.get(id) ?? 'someone').join(', ')} (private)`;
-        return { what: `to ${to}: ${m.text}${about(m.droneId)}`, droneId: m.droneId };
+        return { what: `${m.urgent ? 'URGENT ' : ''}to ${to}: ${m.text}${about(m.droneId)}`, droneId: m.droneId };
+      }
+      case 'message_acknowledged':
+        return { what: `acknowledged an urgent message from ${names.get(e.payload.from) ?? 'someone'}` };
+      case 'request_added': {
+        const q = e.payload.request;
+        const where = q.place ? ` at ${q.place.lat.toFixed(5)}, ${q.place.lon.toFixed(5)}` : '';
+        return { what: `asked the drone team: “${q.text}”${where}${about(q.droneId)}`, droneId: q.droneId };
+      }
+      case 'request_updated': {
+        const q = e.payload.request;
+        return { what: `${q.status} the request “${q.text}”`, droneId: q.droneId };
       }
       case 'drone_freshness': {
         const { droneId, freshness } = e.payload;

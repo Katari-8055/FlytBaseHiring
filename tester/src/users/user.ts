@@ -226,6 +226,35 @@ export class User {
     if (to.length) await this.id('chat-to').click();
   }
 
+  /** Sends a message to everyone marked urgent. */
+  async sayUrgent(text: string): Promise<void> {
+    await this.openChat();
+    await this.id('chat-urgent').check();
+    await this.id('chat-input').fill(text);
+    await this.id('chat-send').click();
+  }
+
+  /** Asks the drone team about one drone. */
+  async ask(text: string, droneId: string): Promise<void> {
+    await this.tab('incident');
+    await this.id('request-input').fill(text);
+    await this.id('request-drone').selectOption(droneId);
+    await this.id('request-send').click();
+  }
+
+  async answer(requestId: string, action: 'accept' | 'done' | 'decline'): Promise<void> {
+    await this.tab('incident');
+    await this.page.locator(`[data-testid="request-row"][data-request-id="${requestId}"] [data-testid="request-${action}"]`).click();
+  }
+
+  /** A pin with a picture attached. */
+  async photoPin(note: string, picture: Buffer): Promise<void> {
+    await this.startPin(note);
+    await this.id('pin-photo').setInputFiles({ name: 'scene.png', mimeType: 'image/png', buffer: picture });
+    await waitFor(`${this.name}'s picture preview`, () => this.id('pin-photo-preview').count(), (n) => n > 0, limits.settleMs);
+    await this.id('pin-save').click();
+  }
+
   async openTimeline(): Promise<void> {
     await this.tab('incident');
     if ((await this.id('timeline').count()) === 0) await this.id('timeline-toggle').click();

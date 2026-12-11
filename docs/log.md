@@ -203,3 +203,13 @@
 - **Result:** 16 of 16 caught without the tester being told anything. Combinations: each bug reported separately.
 - **Failed, then fixed:** two product problems (clock correction on a busy page; video reading Live while offline) and
   two tester problems (a refused circle; a slow first page). See the table in the matrix file.
+
+## 2026-12-11 Stage 5: extras
+
+- **What:** delivery counts and an urgent message to acknowledge; requests to the drone team; warnings from configured
+  limits; video pauses first on a slow connection; photos on pins; a summary for newcomers. One bug each (17 to 22) and
+  seven new scenarios, one of them for the control-panel faults not covered before.
+- **Tested:** `npm run typecheck`, `npm test` (backend 43, frontend 77, simulator 13, protocol 2); the new scenarios on
+  the healthy app.
+- **Failed, then fixed (tester):** after a delay fault, old messages overtake new ones for a few seconds; the tester took
+  the last to arrive as the newest. It now goes by the time written in the data, as the app does.

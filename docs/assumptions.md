@@ -63,3 +63,15 @@ The requirements in `docs/requirements.md` win over everything here. These are o
 - Assumption: after 10 s without a connection the state reads "disconnected" while it keeps retrying, because "reconnecting" for minutes is misleading, change it in `frontend/src/incident/config.ts`.
 - Assumption: a server restart loses every incident, because storage is in memory, change it in `backend/src/incidents/store.ts`.
 - Assumption: review does not replay video, because recording it is out of scope, change it in `frontend/src/components/ReviewPanel.tsx`.
+
+## Extras
+
+- Assumption: "delivered" means the recipient's device has confirmed it has the message, not that a person read it, because only an urgent message asks the person to press "Got it", change it in `frontend/src/incident/useReceipts.ts`.
+- Assumption: for a message to everyone, "everyone" means the people in the incident now, because that is who the sender can reach, change it in `frontend/src/incident/delivery.ts`.
+- Assumption: delivery confirmations are not written into the record, only acknowledgements of urgent messages, because one entry per reader per message would bury the history, change it in `receipt()` in `backend/src/incidents/store.ts`.
+- Assumption: a request to the drone team needs a drone or a place, and only a drone operator or the owner can answer it, because that is who can act, change it in `addRequest()` and `updateRequest()` in `backend/src/incidents/store.ts`.
+- Assumption: warnings are raised below 30 % and 15 % battery, because the requirements give no limits, change it in `WARNING_RULES` in `protocol/src/index.ts`.
+- Assumption: a connection is "slow" after three round trips over 2.5 s in a row, and then video pauses unless the person insists, because video is the heaviest thing and the least essential, change it in `frontend/src/incident/network.ts`.
+- Assumption: a shared photo is shrunk to 480 px and sent with the pin, because it must get through a poor connection and the store is in memory, change it in `frontend/src/incident/photo.ts`.
+- Assumption: the newcomer summary starts folded to one line, because it must not push the people list off a phone screen, change it in `frontend/src/components/Summary.tsx`.
+

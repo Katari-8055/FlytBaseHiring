@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { INCIDENT_LIMITS, PIN_CATEGORIES } from '@cockpit/protocol';
 import type { PinCategory } from '@cockpit/protocol';
 import { useIncidentStore, type Draft, type DrawMode } from '../incident/incident.store';
+import { smallPicture } from '../incident/photo';
 import { useTelemetryStore } from '../store/telemetry.store';
 import { TESTIDS } from '../testids';
 
@@ -13,12 +14,27 @@ function DraftForm({ draft }: { draft: Draft }) {
   const [note, setNote] = useState(draft.note);
   const [category, setCategory] = useState(draft.category ?? '');
   const [droneId, setDroneId] = useState(draft.droneId ?? '');
+  const [photo, setPhoto] = useState<string | null>(draft.photo ?? null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const choose = async (file: File | undefined) => {
+    setPhotoError(null);
+    if (!file) return setPhoto(null);
+    setReading(true);
+    try {
+      setPhoto(await smallPicture(file));
+    } catch {
+      setPhoto(null);
+      setPhotoError('That picture could not be used.');
+    }
+    setReading(false);
+  };
   const locked = draft.status !== 'editing';
   const pin = draft.type === 'pin';
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void saveDraft({ note, category: (category || null) as PinCategory | null, droneId: droneId || null });
+    void saveDraft({ note, category: (category || null) as PinCategory | null, droneId: droneId || null, photo });
   };
 
   const title =
@@ -65,6 +81,14 @@ function DraftForm({ draft }: { draft: Draft }) {
           ))}
         </select>
       </div>
+      {pin && (
+        <label className="photo-pick">
+          Photo (optional)
+          <input type="file" accept="image/*" data-testid={TESTIDS.pinPhoto} disabled={locked} onChange={(e) => void choose(e.target.files?.[0])} />
+        </label>
+      )}
+      {photo && <img className="photo-thumb" src={photo} alt="The photo to share" data-testid={TESTIDS.pinPhotoPreview} />}
+      {photoError && <p className="incident-error" role="alert">{photoError}</p>}
       {draft.status === 'failed' && (
         <p className="incident-error" role="alert" data-testid={TESTIDS.pinError}>
           Not saved: {draft.error}
@@ -74,7 +98,7 @@ function DraftForm({ draft }: { draft: Draft }) {
         <button type="button" className="btn btn-small" data-testid={TESTIDS.pinCancel} onClick={cancelDraft}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-small btn-primary" data-testid={pin ? TESTIDS.pinSave : TESTIDS.areaSave} disabled={draft.status === 'sending' || !note.trim()}>
+        <button type="submit" className="btn btn-small btn-primary" data-testid={pin ? TESTIDS.pinSave : TESTIDS.areaSave} disabled={draft.status === 'sending' || reading || !note.trim()}>
           {draft.status === 'sending' ? 'Saving…' : draft.status === 'failed' ? 'Retry' : 'Share'}
         </button>
       </div>

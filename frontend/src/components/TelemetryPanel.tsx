@@ -113,12 +113,17 @@ export function TelemetryPanel() {
             </span>
           </div>
           <ul className="drone-warnings" data-testid={TESTIDS.droneWarnings} aria-label="Warnings">
+            {view.ruleWarnings.map((w) => (
+              <li key={w.code} className={`warning-${w.level}`} data-testid={TESTIDS.droneRuleWarning} data-code={w.code} data-level={w.level}>
+                {w.message}
+              </li>
+            ))}
             {(warnings[view.id] ?? []).map((w) => (
               <li key={w.id} className={`warning-${w.level}`} data-testid={TESTIDS.droneWarning}>
                 {w.message} <span className="muted">{new Date(w.timestamp).toLocaleTimeString()}</span>
               </li>
             ))}
-            {(warnings[view.id] ?? []).length === 0 && <li className="muted">No warnings</li>}
+            {(warnings[view.id] ?? []).length + view.ruleWarnings.length === 0 && <li className="muted">No warnings</li>}
           </ul>
           <dl className="drone-facts">
             <dt>ID</dt>

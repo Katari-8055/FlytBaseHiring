@@ -1,5 +1,5 @@
 /** Watches drone telemetry as it is delivered: its age, flight state, position and warnings. */
-import { FRESHNESS_CONFIG, freshnessFromAge, parseTopic } from '@cockpit/protocol';
+import { FRESHNESS_CONFIG, brokenRules, freshnessFromAge, parseTopic } from '@cockpit/protocol';
 import type { Freshness, GeoPoint } from '@cockpit/protocol';
 
 export interface DroneReading {
@@ -27,6 +27,9 @@ export class DroneWatcher {
   private flight = new Map<string, string>();
   private positions = new Map<string, GeoPoint>();
   private removed = new Set<string>();
+  /** droneId -> latest payload by attribute, and the warning rules currently broken. */
+  private latest = new Map<string, Record<string, unknown>>();
+  private broken = new Map<string, Set<string>>();
 
   constructor(
     private orgId: string,
@@ -46,6 +49,7 @@ export class DroneWatcher {
       });
       return;
     }
+    this.warn(deviceId, attribute, body);
     if (attribute === 'flight_status' && typeof body.flight_status === 'string') {
       const previous = this.flight.get(deviceId);
       this.flight.set(deviceId, body.flight_status);
@@ -66,6 +70,19 @@ export class DroneWatcher {
     times.set(attribute, Math.max(time, times.get(attribute) ?? 0));
     this.seen.set(deviceId, times);
     this.removed.delete(deviceId);
+  }
+
+  /** One history entry each time a configured limit is newly crossed. */
+  private warn(droneId: string, attribute: string, body: Record<string, unknown>): void {
+    const data = { ...this.latest.get(droneId), [attribute]: body };
+    this.latest.set(droneId, data);
+    const now = brokenRules(data);
+    const before = this.broken.get(droneId);
+    for (const rule of now) {
+      if (before?.has(rule.code)) continue;
+      this.onActivity({ type: 'drone_alert', payload: { droneId, level: rule.level, code: rule.code, message: rule.message } });
+    }
+    this.broken.set(droneId, new Set(now.map((r) => r.code)));
   }
 
   /** A drone taken out of the simulation is unavailable, not merely silent. */

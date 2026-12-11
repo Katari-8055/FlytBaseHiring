@@ -32,6 +32,17 @@ export interface Screen {
   map: { id: string; kind: string; lat: number; lon: number; freshness: string | null; selected: boolean; areaStatus: string | null }[];
   timeline: { seq: number; type: string; what: string }[];
   review: { seq: number; type: string; time: string; who: string; what: string }[];
+  /** What my own messages say about reaching people. */
+  receipts: { id: string; recipients: number; delivered: number; acked: number | null }[];
+  /** The urgent message demanding attention, and whether all of it and its button fit on the screen. */
+  urgent: { id: string; text: string; fits: boolean } | null;
+  requests: { id: string; text: string; status: string; droneId: string | null; canAccept: boolean }[];
+  /** Pictures shown with pins; `width` is 0 if the picture did not load. */
+  photos: { pinId: string; width: number }[];
+  warnings: { code: string; level: string; text: string }[];
+  rowWarnings: { id: string; level: string }[];
+  videoPaused: boolean;
+  summary: { people: number; areas: number; pins: number; requests: number } | null;
 }
 
 export function readScreen(page: Page): Promise<Screen> {
@@ -111,6 +122,42 @@ export function readScreen(page: Page): Promise<Screen> {
         selected: el.dataset.selected === 'true',
         areaStatus: el.dataset.areaStatus ?? null,
       })),
+      receipts: all('[data-testid="chat-list"] [data-testid="chat-message"]').flatMap((el) => {
+        const r = one('chat-receipts', el);
+        return r
+          ? [{ id: el.dataset.messageId!, recipients: Number(r.dataset.recipientCount), delivered: Number(r.dataset.deliveredCount), acked: num(r.dataset.ackedCount) }]
+          : [];
+      }),
+      urgent: (() => {
+        const el = one('urgent-alert');
+        if (!el) return null;
+        const inside = (node: Element | null) => {
+          const r = node?.getBoundingClientRect();
+          return !!r && r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1;
+        };
+        const button = one('urgent-ack', el);
+        const b = button?.getBoundingClientRect();
+        const onTop = !!b && !!button?.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        return { id: el.dataset.messageId!, text: text(el), fits: inside(el) && inside(button) && onTop };
+      })(),
+      requests: byId('request-row').map((el) => ({
+        id: el.dataset.requestId!,
+        text: text(el.querySelector('.incident-name')),
+        status: el.dataset.status ?? '',
+        droneId: el.dataset.droneId ?? null,
+        canAccept: !!one('request-accept', el),
+      })),
+      photos: byId('pin-row').flatMap((el) => {
+        const img = one('pin-photo-thumb', el) as HTMLImageElement | null;
+        return img ? [{ pinId: el.dataset.pinId!, width: img.naturalWidth }] : [];
+      }),
+      warnings: byId('drone-rule-warning').map((el) => ({ code: el.dataset.code ?? '', level: el.dataset.level ?? '', text: text(el) })),
+      rowWarnings: all('li[data-testid^="device-row-"][data-warning]').map((el) => ({ id: el.dataset.droneId!, level: el.dataset.warning! })),
+      videoPaused: !!one('video-paused'),
+      summary: (() => {
+        const el = one('summary');
+        return el ? { people: Number(el.dataset.people), areas: Number(el.dataset.areas), pins: Number(el.dataset.pins), requests: Number(el.dataset.requests) } : null;
+      })(),
       timeline: byId('timeline-entry').map(entry),
       review: byId('review-entry').map(entry),
     };

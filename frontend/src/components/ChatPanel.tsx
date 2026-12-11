@@ -16,6 +16,7 @@ function Chat() {
   const [text, setText] = useState('');
   const [draftId, setDraftId] = useState(newId);
   const [droneId, setDroneId] = useState('');
+  const [urgent, setUrgent] = useState(false);
   /** Nobody ticked = everyone. A ticked person stays ticked if they leave, so a private message never becomes public. */
   const [recipients, setRecipients] = useState<string[]>([]);
   if (!session || !incident) return null;
@@ -29,9 +30,10 @@ function Chat() {
     e.preventDefault();
     if (!text.trim()) return;
     // A second click before the screen updates still carries this draftId, so the store ignores it.
-    void sendMessage(draftId, { text, to: recipients.length ? recipients : 'everyone', droneId: droneId || null });
+    void sendMessage(draftId, { text, to: recipients.length ? recipients : 'everyone', droneId: droneId || null, urgent });
     setDraftId(newId());
     setText('');
+    setUrgent(false);
   };
 
   const toggle = (id: string) =>
@@ -99,6 +101,10 @@ function Chat() {
                   </option>
                 ))}
               </select>
+              <label className="chat-urgent">
+                <input type="checkbox" data-testid={TESTIDS.chatUrgent} checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
+                Urgent: everyone it is for must press “Got it”
+              </label>
               <div className="incident-row">
                 <input
                   className="field"

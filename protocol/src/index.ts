@@ -327,7 +327,12 @@ export const INCIDENT_LIMITS = {
   messageText: 500,
   areaPoints: 20,
   areaRadiusM: 5000,
+  requestText: 200,
+  /** Characters of a data: URL, about 150 KB of picture. */
+  photoChars: 200_000,
 };
+
+export const PHOTO_PATTERN = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 export const PIN_CATEGORIES = ['hazard', 'casualty', 'access', 'info'] as const;
 export type PinCategory = (typeof PIN_CATEGORIES)[number];
@@ -350,6 +355,7 @@ interface Shared {
 }
 
 export interface Pin extends Shared, GeoPoint {
+  photo: string | null;
   note: string;
   category: PinCategory | null;
 }
@@ -380,6 +386,54 @@ export interface ChatMessage {
   droneId: string | null;
   at: string;
   context: SharedContext;
+  /** Must be acknowledged by each person it is for. */
+  urgent: boolean;
+  /** Recipients whose device has confirmed it got the message. */
+  deliveredTo: string[];
+  /** Recipients who pressed "Got it" on an urgent message. */
+  acknowledgedBy: string[];
+}
+
+export type RequestStatus = 'open' | 'accepted' | 'done' | 'declined';
+
+/** Something asked of the drone team, tied to a place or a drone. */
+export interface DroneRequest {
+  id: string;
+  text: string;
+  droneId: string | null;
+  place: GeoPoint | null;
+  status: RequestStatus;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  handledByName: string | null;
+  updatedAt: string;
+  context: SharedContext;
+}
+
+/** A warning raised when a telemetry value crosses a limit. Any field can be named. */
+export interface WarningRule {
+  code: string;
+  /** "<attribute>.<field>", for example "battery.percent". */
+  path: string;
+  below?: number;
+  above?: number;
+  level: 'warning' | 'critical';
+  message: string;
+}
+
+export const WARNING_RULES: WarningRule[] = [
+  { code: 'BATTERY_LOW', path: 'battery.percent', below: 30, level: 'warning', message: 'Battery low' },
+  { code: 'BATTERY_CRITICAL', path: 'battery.percent', below: 15, level: 'critical', message: 'Battery critical' },
+];
+
+/** The rules that the latest payloads (by attribute) break. Missing or odd values break none. */
+export function brokenRules(data: Record<string, unknown>, rules: WarningRule[] = WARNING_RULES): WarningRule[] {
+  return rules.filter((rule) => {
+    const value = rule.path.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], data);
+    if (typeof value !== 'number') return false;
+    return (rule.below !== undefined && value < rule.below) || (rule.above !== undefined && value > rule.above);
+  });
 }
 
 interface IncidentEventBase {
@@ -404,6 +458,10 @@ export type IncidentEventBody =
   | { type: 'pin_added'; payload: { pin: Pin } }
   | { type: 'area_added'; payload: { area: Area } }
   | { type: 'message_sent'; payload: { message: ChatMessage } }
+  /** Carries who the message was for, so it is hidden from everyone else like the message itself. */
+  | { type: 'message_acknowledged'; payload: { messageId: string; participantId: string; from: string; to: 'everyone' | string[] } }
+  | { type: 'request_added'; payload: { request: DroneRequest } }
+  | { type: 'request_updated'; payload: { request: DroneRequest } }
   /** Recorded by the backend when the age of a drone's telemetry crosses a limit. */
   | { type: 'drone_freshness'; payload: { droneId: string; freshness: Freshness; lastDataAt: string } }
   | { type: 'drone_flight'; payload: { droneId: string; status: string; previous: string } }
@@ -424,6 +482,7 @@ export interface IncidentSnapshot {
   areas: Area[];
   /** Only the messages the viewer may read. */
   messages: ChatMessage[];
+  requests: DroneRequest[];
   lastSeq: number;
 }
 
@@ -442,6 +501,8 @@ export type IncidentMessage =
   | { kind: 'event'; event: IncidentEvent }
   /** Frequent position updates; not part of the numbered record. */
   | { kind: 'location'; participantId: string; location: ParticipantLocation }
+  /** Someone's device has the message; not part of the numbered record. */
+  | { kind: 'delivered'; messageId: string; participantId: string }
   | { kind: 'refused'; reason: IncidentRefusal };
 
 // Requests and responses
@@ -487,6 +548,8 @@ export interface CreatePinRequest {
   note: string;
   category?: PinCategory;
   droneId?: string;
+  /** A small picture as a data: URL. */
+  photo?: string;
 }
 
 export type CreateAreaRequest = AreaShape & {
@@ -503,6 +566,26 @@ export interface SendMessageRequest {
   to: 'everyone' | string[];
   text: string;
   droneId?: string;
+  urgent?: boolean;
+}
+
+export interface ReceiptRequest {
+  participantId: string;
+  kind: 'delivered' | 'acknowledged';
+}
+
+export interface CreateDroneRequest {
+  id: string;
+  participantId: string;
+  text: string;
+  droneId?: string;
+  lat?: number;
+  lon?: number;
+}
+
+export interface UpdateDroneRequest {
+  participantId: string;
+  status: RequestStatus;
 }
 
 export interface LocationRequest extends GeoPoint {
@@ -560,4 +643,10 @@ export type BugName =
   | 'history_missing'
   | 'old_area_current'
   | 'ghost_presence'
-  | 'non_owner_end';
+  | 'non_owner_end'
+  | 'receipt_early'
+  | 'request_stuck'
+  | 'warning_hidden'
+  | 'slow_keeps_video'
+  | 'photo_dropped'
+  | 'summary_outdated';

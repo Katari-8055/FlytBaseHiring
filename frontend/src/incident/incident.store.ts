@@ -6,6 +6,7 @@ import type {
   AreaStatus,
   ChatMessage,
   CreateIncidentResponse,
+  DroneRequest,
   GeoPoint,
   Incident,
   IncidentEvent,
@@ -16,6 +17,7 @@ import type {
   ParticipantLocation,
   Pin,
   PinCategory,
+  RequestStatus,
   Role,
 } from '@cockpit/protocol';
 import { ApiError, apiFetch } from '../api/client';
@@ -30,6 +32,13 @@ export interface MessageFields {
   text: string;
   to: 'everyone' | string[];
   droneId: string | null;
+  urgent?: boolean;
+}
+
+export interface RequestFields {
+  text: string;
+  droneId: string | null;
+  place: GeoPoint | null;
 }
 
 /** A message on its way. It leaves the outbox once the server's copy arrives. */
@@ -51,6 +60,7 @@ export interface ShareFields {
   note: string;
   category: PinCategory | null;
   droneId: string | null;
+  photo?: string | null;
 }
 
 /** A pin or area being described, not yet confirmed by the server. */
@@ -74,6 +84,7 @@ export interface IncidentState {
   pins: Pin[];
   areas: Area[];
   messages: ChatMessage[];
+  requests: DroneRequest[];
   outbox: OutgoingMessage[];
   mode: DrawMode | null;
   draft: Draft | null;
@@ -99,6 +110,11 @@ export interface IncidentState {
   /** Saves the draft; after a failure it resends exactly the same thing. */
   saveDraft: (fields: ShareFields) => Promise<void>;
   cancelDraft: () => void;
+  /** "Got it" on an urgent message. Resolves false if the server did not take it. */
+  acknowledge: (messageId: string) => Promise<boolean>;
+  /** Resolves with what went wrong, or null once the server has it. `id` makes a retry harmless. */
+  askDroneTeam: (id: string, fields: RequestFields) => Promise<string | null>;
+  answerRequest: (requestId: string, status: RequestStatus) => Promise<string | null>;
 }
 
 const nothingShared = {
@@ -106,6 +122,7 @@ const nothingShared = {
   pins: [] as Pin[],
   areas: [] as Area[],
   messages: [] as ChatMessage[],
+  requests: [] as DroneRequest[],
   /** Everything this person may know of what happened, in seq order. */
   events: [] as IncidentEvent[],
   outbox: [] as OutgoingMessage[],
@@ -146,11 +163,12 @@ function showAsSaved(path: string, sent: Record<string, any>): void {
   const mine = { createdBy: me?.id ?? '', createdByName: me?.name ?? '', createdAt: at, droneId, context };
   if (path.endsWith('/messages')) {
     const from = { from: me?.id ?? '', fromName: me?.name ?? '' };
-    const message: ChatMessage = { ...from, id: sent.id, to: sent.to, text: sent.text, droneId, at, context };
+    const receipts = { urgent: !!sent.urgent, deliveredTo: [], acknowledgedBy: [] };
+    const message: ChatMessage = { ...from, ...receipts, id: sent.id, to: sent.to, text: sent.text, droneId, at, context };
     useIncidentStore.setState({ messages: upsert(messages, message), outbox: outbox.filter((o) => o.id !== sent.id) });
   } else if (path.endsWith('/pins')) {
-    const { id, lat, lon, note, category = null } = sent;
-    useIncidentStore.setState({ pins: upsert(pins, { ...mine, id, lat, lon, note, category }) });
+    const { id, lat, lon, note, category = null, photo = null } = sent;
+    useIncidentStore.setState({ pins: upsert(pins, { ...mine, id, lat, lon, note, category, photo }) });
   } else {
     const area = { ...sent, ...mine, version: 1, replacesId: sent.replacesId ?? null, replacedById: null, status: 'current' };
     useIncidentStore.setState({ areas: upsert(areas, area as unknown as Area) });
@@ -174,7 +192,21 @@ function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   return list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
 }
 
-type Picture = Pick<IncidentState, 'participants' | 'pins' | 'areas' | 'messages'> & { incident: Incident };
+type Picture = Pick<IncidentState, 'participants' | 'pins' | 'areas' | 'messages' | 'requests'> & { incident: Incident };
+
+const including = (list: string[] = [], id: string) => (list.includes(id) ? list : [...list, id]);
+
+/** Notes on one message who has it, or who has acknowledged it. */
+const noteReceipt = (messages: ChatMessage[], messageId: string, participantId: string, acknowledged: boolean) =>
+  messages.map((m) =>
+    m.id !== messageId
+      ? m
+      : {
+          ...m,
+          deliveredTo: including(m.deliveredTo, participantId),
+          acknowledgedBy: acknowledged ? including(m.acknowledgedBy, participantId) : (m.acknowledgedBy ?? []),
+        },
+  );
 
 const patchPerson = (list: Participant[], id: string, patch: Partial<Participant>) =>
   list.map((p) => (p.id === id ? { ...p, ...patch } : p));
@@ -215,8 +247,24 @@ function applyEvent(picture: Picture, event: IncidentEvent): Picture {
       return { ...picture, incident: { ...incident, location: event.payload.location } };
     case 'incident_ended':
       return { ...picture, incident: { ...incident, status: 'ended', endedAt: event.payload.endedAt } };
-    case 'pin_added':
-      return { ...picture, pins: addShared(picture.pins, event.payload.pin) };
+    case 'pin_added': {
+      let { pin } = event.payload;
+      // BUG photo_dropped: only the author gets the picture; everyone else sees the pin without it.
+      if (bug('photo_dropped') && pin.createdBy !== useIncidentStore.getState().session?.participantId) pin = { ...pin, photo: null };
+      return { ...picture, pins: addShared(picture.pins, pin) };
+    }
+    case 'message_acknowledged': {
+      const { messageId, participantId } = event.payload;
+      return { ...picture, messages: noteReceipt(picture.messages, messageId, participantId, true) };
+    }
+    case 'request_added':
+      return { ...picture, requests: upsert(picture.requests, event.payload.request) };
+    case 'request_updated': {
+      const { request } = event.payload;
+      // BUG request_stuck: the person who asked never hears that the request was answered.
+      if (bug('request_stuck') && request.createdBy === useIncidentStore.getState().session?.participantId) return picture;
+      return { ...picture, requests: upsert(picture.requests, request) };
+    }
     case 'area_added': {
       const { area } = event.payload;
       const marked = picture.areas.map((a) =>
@@ -313,13 +361,13 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
   const patchOutgoing = (id: string, patch: Partial<OutgoingMessage>) =>
     set({ outbox: get().outbox.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
 
-  async function deliver({ id, text, to, droneId }: OutgoingMessage): Promise<void> {
+  async function deliver({ id, text, to, droneId, urgent }: OutgoingMessage): Promise<void> {
     const s = get().session;
     if (!s) return;
     try {
       await post(
         incidentPath(s.incidentId, 'messages'),
-        { id, from: s.participantId, to, text, droneId: droneId ?? undefined },
+        { id, from: s.participantId, to, text, droneId: droneId ?? undefined, urgent: urgent || undefined },
         asMember(s),
       );
       patchOutgoing(id, { status: 'sent', error: undefined });
@@ -340,8 +388,8 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
     const common = { id: draft.id, participantId: s.participantId, droneId: draft.droneId ?? undefined };
     try {
       if (draft.type === 'pin') {
-        const { lat, lon, note, category } = draft;
-        const body = { ...common, lat, lon, note, category: category ?? undefined };
+        const { lat, lon, note, category, photo } = draft;
+        const body = { ...common, lat, lon, note, category: category ?? undefined, photo: photo ?? undefined };
         await post(incidentPath(s.incidentId, 'pins'), body, asMember(s));
       } else {
         const body = { ...common, ...draft.area, label: draft.note, replacesId: draft.replacesId ?? undefined };
@@ -378,9 +426,9 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
       ended(picture.incident, picture.incident.endedAt);
       return;
     }
-    const { incident, participants, pins, areas, messages } = picture;
+    const { incident, participants, pins, areas, messages, requests } = picture;
     const events = [...state.events, ...added];
-    set({ incident, participants, pins, areas, messages, events, lastSeq, seenIds, ...settle(state, picture) });
+    set({ incident, participants, pins, areas, messages, requests, events, lastSeq, seenIds, ...settle(state, picture) });
   }
 
   function ingest(events: IncidentEvent[]): void {
@@ -507,14 +555,18 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
         }
         return;
       }
+      if (msg.kind === 'delivered') {
+        set({ messages: noteReceipt(state.messages, msg.messageId, msg.participantId, false) });
+        return;
+      }
       if (msg.kind === 'snapshot') {
-        const { incident, participants, events, pins, areas, messages, lastSeq } = msg.snapshot;
+        const { incident, participants, events, pins, areas, messages, requests = [], lastSeq } = msg.snapshot;
         // A snapshot older than what we already have would take things away.
         if (state.incident && lastSeq < state.lastSeq) return;
         if (incident.status === 'ended') return ended(incident, incident.endedAt);
         const seenIds = new Set(events.map((e) => e.id));
         const rest = { sync: 'live' as const, ...settle(state, { pins, areas, messages }) };
-        set({ incident, participants, pins, areas, messages, events, lastSeq, seenIds, ...rest });
+        set({ incident, participants, pins, areas, messages, requests, events, lastSeq, seenIds, ...rest });
         // BUG reconnect_dupes: the snapshot replayed after a reconnect is added to the old chat, not put in its place.
         if (bug('reconnect_dupes') && state.incident) set({ messages: [...state.messages, ...messages] });
         for (const seq of early.keys()) if (seq <= lastSeq) early.delete(seq);
@@ -597,5 +649,44 @@ export const useIncidentStore = create<IncidentState>((set, get) => {
     },
 
     cancelDraft: () => set({ draft: null, mode: null }),
+
+    acknowledge: async (messageId) => {
+      const s = get().session;
+      if (!s) return false;
+      try {
+        const body = { participantId: s.participantId, kind: 'acknowledged' };
+        await post(incidentPath(s.incidentId, `messages/${encodeURIComponent(messageId)}/receipt`), body, asMember(s));
+        if (get().session === s) set({ messages: noteReceipt(get().messages, messageId, s.participantId, true) });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    askDroneTeam: async (id, { text, droneId, place }) => {
+      const s = get().session;
+      if (!s) return 'you are not in an incident';
+      try {
+        const body = { id, participantId: s.participantId, text, droneId: droneId ?? undefined, lat: place?.lat, lon: place?.lon };
+        const res = await post<{ request: DroneRequest }>(incidentPath(s.incidentId, 'requests'), body, asMember(s));
+        if (get().session === s && res.request && !get().requests.some((r) => r.id === id)) set({ requests: [...get().requests, res.request] });
+        return null;
+      } catch (e) {
+        return errorText(e);
+      }
+    },
+
+    answerRequest: async (requestId, status) => {
+      const s = get().session;
+      if (!s) return 'you are not in an incident';
+      try {
+        const body = { participantId: s.participantId, status };
+        const res = await post<{ request: DroneRequest }>(incidentPath(s.incidentId, `requests/${encodeURIComponent(requestId)}`), body, asMember(s));
+        if (get().session === s && res.request) set({ requests: upsert(get().requests, res.request) });
+        return null;
+      } catch (e) {
+        return errorText(e);
+      }
+    },
   };
 });

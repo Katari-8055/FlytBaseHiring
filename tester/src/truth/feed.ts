@@ -66,11 +66,18 @@ export class Feed {
     return this.samples(device, attribute).at(-1)?.payload;
   }
 
-  /** Age of the drone's data by the time written inside it; the older of position and heartbeat. */
+  /**
+   * Age of the drone's data by the time written inside it; the older of position and heartbeat.
+   * For each, the newest reading counts, not the last to arrive: delayed messages can overtake each other.
+   */
   age(drone: string): number {
-    const position = this.latest(drone, 'global_position')?.timestamp;
-    const heartbeat = this.latest(drone, 'heartbeat')?.device_heartbeat_timestamp;
-    const times = [position, heartbeat].filter((t): t is number => typeof t === 'number');
+    const newest = (attribute: string, field: string) => {
+      const stamps = this.samples(drone, attribute).map((s) => s.payload?.[field]).filter((t): t is number => typeof t === 'number');
+      return stamps.length ? Math.max(...stamps) : undefined;
+    };
+    const times = [newest('global_position', 'timestamp'), newest('heartbeat', 'device_heartbeat_timestamp')].filter(
+      (t): t is number => t !== undefined,
+    );
     return times.length ? this.now() - Math.min(...times) : Infinity;
   }
 

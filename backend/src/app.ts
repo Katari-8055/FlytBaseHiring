@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
-import { FRESHNESS_CONFIG, parseParticipantTopic, participantTopic } from '@cockpit/protocol';
+import { FRESHNESS_CONFIG, WARNING_RULES, parseParticipantTopic, participantTopic } from '@cockpit/protocol';
 import type { Command, CommandAck, IncidentMessage } from '@cockpit/protocol';
 import { bug } from './bugs.js';
 import { incidentErrors, incidentRouter, inviteRouter, reviewRouter } from './incidents/router.js';
@@ -137,7 +137,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use(cors({ origin: opts.corsOrigin.includes('*') ? '*' : opts.corsOrigin }));
-  app.use(express.json());
+  app.use(express.json({ limit: '300kb' }));
   app.use((req, _res, next) => {
     // Invite and review tokens are secrets that sit in the path, so they are left out of the log.
     const path = req.path.replace(/^\/api\/(invites|review)\/[^/]+/, '/api/$1/…');
@@ -159,6 +159,7 @@ export function createApp(opts: AppOptions) {
 
   // Read only: the same thresholds the screens and the record use.
   app.get('/api/config/freshness', (_req, res) => res.json(FRESHNESS_CONFIG));
+  app.get('/api/config/warnings', (_req, res) => res.json({ rules: WARNING_RULES }));
 
   app.get('/api/devices', async (_req, res) => {
     try {

@@ -19,6 +19,7 @@ const snapshot: IncidentSnapshot = {
   pins: [],
   areas: [],
   messages: [],
+  requests: [],
   lastSeq: 3,
 };
 
@@ -29,6 +30,9 @@ const message = (id: string, droneId: string | null, text: string): ChatMessage 
   to: 'everyone',
   text,
   droneId,
+  urgent: false,
+  deliveredTo: [],
+  acknowledgedBy: [],
   at,
   context: ctx,
 });
@@ -145,6 +149,7 @@ describe('pins', () => {
     id,
     lat: 18.5,
     lon: 73.7,
+    photo: null,
     note: 'gas',
     category: null,
     droneId: null,

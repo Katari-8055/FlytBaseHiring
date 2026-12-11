@@ -47,6 +47,15 @@ export function incidentRouter(store: IncidentStore): Router {
   r.post('/:id/areas', handle((req) => ({ area: store.addArea(req.params.id, req.body ?? {}, key(req)) })));
   r.post('/:id/messages', handle((req) => ({ message: store.sendMessage(req.params.id, req.body ?? {}, key(req)) })));
   r.post(
+    '/:id/messages/:messageId/receipt',
+    handle((req) => ({ message: store.receipt(req.params.id, req.params.messageId, req.body ?? {}, key(req)) })),
+  );
+  r.post('/:id/requests', handle((req) => ({ request: store.addRequest(req.params.id, req.body ?? {}, key(req)) })));
+  r.post(
+    '/:id/requests/:requestId',
+    handle((req) => ({ request: store.updateRequest(req.params.id, req.params.requestId, req.body ?? {}, key(req)) })),
+  );
+  r.post(
     '/:id/location',
     handle((req) => {
       store.setLocation(req.params.id, req.body ?? {}, key(req));

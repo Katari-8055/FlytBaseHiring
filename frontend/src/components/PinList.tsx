@@ -77,6 +77,7 @@ export function PinList() {
               {p.createdByName} · {time(p.createdAt)} · {at(p)}
               {p.droneId && ` · about ${droneName(p.droneId)}`}
             </div>
+            {p.photo && <img className="photo-thumb" src={p.photo} alt={`Photo: ${p.note}`} data-testid={TESTIDS.pinPhotoThumb} />}
           </li>
         ))}
         {pins.length + areas.length === 0 && <li className="muted">Nothing marked yet</li>}

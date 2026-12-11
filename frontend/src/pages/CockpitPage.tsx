@@ -9,6 +9,10 @@ import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatPanel } from '../components/ChatPanel';
 import { PinList } from '../components/PinList';
 import { PinTools } from '../components/PinTools';
+import { RequestPanel } from '../components/RequestPanel';
+import { Summary } from '../components/Summary';
+import { UrgentAlerts } from '../components/UrgentAlerts';
+import { useReceipts } from '../incident/useReceipts';
 import { ReviewPanel } from '../components/ReviewPanel';
 import { socketClient } from '../socket/socket-client';
 import { useTelemetryStore } from '../store/telemetry.store';
@@ -56,6 +60,7 @@ export function CockpitPage({ guest = false }: { guest?: boolean }) {
 
   useDeviceSubscriptions(devices, config.orgId);
   useEffect(() => startClock(), []);
+  useReceipts();
 
   return (
     <div className="cockpit" data-tab={tab} data-guest={guest}>
@@ -73,7 +78,9 @@ export function CockpitPage({ guest = false }: { guest?: boolean }) {
       <aside className="cockpit-left">
         <div className="group-incident">
           <IncidentBar />
+          <Summary />
           <ParticipantList />
+          <RequestPanel />
           <PinList />
           <Timeline />
         </div>
@@ -100,6 +107,7 @@ export function CockpitPage({ guest = false }: { guest?: boolean }) {
         ))}
       </nav>
       <AlertToasts />
+      <UrgentAlerts />
     </div>
   );
 }

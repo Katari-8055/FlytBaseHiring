@@ -287,3 +287,17 @@ h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacin
 }
 
 .timeline-live { max-height: 240px; overflow: auto; margin-top: 8px; }
+
+/* Extras: urgent messages, warnings, photos, paused video, summary. */
+.urgent-alert { position: fixed; left: 8px; right: 8px; top: 56px; max-width: 460px; margin: 0 auto; z-index: 70; padding: 14px; border-radius: 10px; background: #8c1d18; color: #fff; border: 2px solid #ffb4ab; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+.urgent-alert p { margin: 8px 0; font-size: 16px; overflow-wrap: anywhere; }
+.urgent-alert .btn { background: #fff; color: #8c1d18; font-weight: 700; padding: 10px 20px; }
+.message-urgent { border-left: 3px solid var(--error-30); padding-left: 6px; }
+.pill-urgent, .pill-warn-critical { background: #8c1d18; color: #fff; }
+.pill-warn-warning { background: var(--caution-container); color: var(--caution-30); }
+.warning-critical { color: var(--error-30); font-weight: 600; }
+.chat-urgent { display: flex; align-items: center; gap: 6px; }
+.photo-pick { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.photo-thumb { max-width: 100%; max-height: 120px; border-radius: 6px; margin-top: 4px; }
+.summary summary { cursor: pointer; font-weight: 600; font-size: 12px; }
+.summary ul { font-size: 12px; }

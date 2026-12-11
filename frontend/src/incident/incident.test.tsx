@@ -30,6 +30,7 @@ const snapshot: IncidentSnapshot = {
   pins: [],
   areas: [],
   messages: [],
+  requests: [],
   lastSeq: 2,
 };
 

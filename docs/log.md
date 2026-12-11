@@ -196,3 +196,10 @@
   said it came back. The server now takes one last look before closing the record.
 - **Failed, then fixed (tester):** the data age was measured after reading the screen, so a slow read made a correct label
   look late. The label must now fit some age between the start and the end of the read. No limit was loosened.
+
+## 2026-12-11 Stage 4: matrix run
+
+- **What:** three healthy runs, one run per bug, two runs with several bugs on. Results in `docs/matrix-results.md`.
+- **Result:** 16 of 16 caught without the tester being told anything. Combinations: each bug reported separately.
+- **Failed, then fixed:** two product problems (clock correction on a busy page; video reading Live while offline) and
+  two tester problems (a refused circle; a slow first page). See the table in the matrix file.
